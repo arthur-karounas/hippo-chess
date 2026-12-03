@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#2e6f40">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Бегемот">
+  <title>Hippo</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="stylesheet" href="./css/app.css">
+</head>
+<body>
+  <div class="app">
+    <header class="top-bar">
+      <div class="stats-row">
+        <span id="stats">Подготовка движка...</span>
+        <span id="offline-badge" class="badge">Загрузка</span>
+      </div>
+    </header>
+
+    <section class="card controls-card top-controls" aria-label="Настройки тренировки">
+      <div class="stage-row" role="tablist" aria-label="Этап партии">
+        <button id="stage-opening" class="btn active" type="button">Дебют (1–10)</button>
+        <button id="stage-middlegame" class="btn" type="button">Миттельшпиль (11–22)</button>
+      </div>
+      <div class="seg-row">
+        <button id="pref-random" class="btn seg active" type="button">Случайно</button>
+        <button id="pref-black" class="btn seg" type="button">Чёрные</button>
+        <button id="pref-white" class="btn seg" type="button">Белые</button>
+      </div>
+      <div class="filter-row">
+        <select id="cat-sel" aria-label="Категория позиций"></select>
+      </div>
+      <div class="mode-row">
+        <button id="mode-btn" class="btn active" type="button">Режим: Узор</button>
+        <button id="btn-replay" class="btn" type="button">Сначала</button>
+      </div>
+    </section>
+
+    <main class="workspace">
+      <section class="board-column">
+        <div class="board-wrap">
+          <div class="board-box" id="board-box">
+            <div class="grid" id="grid"></div>
+            <svg class="arrows" id="arrows" viewBox="0 0 480 480"></svg>
+            <div class="drag-layer" id="drag-layer"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel-column">
+        <div class="card status-card">
+          <div class="status" id="status">Инициализация Stockfish...</div>
+          <div class="actions-row">
+            <button id="btn-undo" class="btn" type="button" disabled>Назад</button>
+            <button id="btn-hint" class="btn" type="button" disabled>Подсказка</button>
+            <button id="btn-next" class="btn" type="button">Продолжить</button>
+          </div>
+          <button id="btn-to-mid" class="btn primary full-width hidden" type="button">
+            Перейти в миттельшпиль из этой позиции →
+          </button>
+        </div>
+
+        <div class="card metrics-card hidden" id="metrics-box">
+          <div class="metrics">
+            <div class="mcard"><div class="mval" id="m-eval">0.00</div><div class="mlbl">Оценка SF</div></div>
+            <div class="mcard"><div class="mval" id="m-mob">30</div><div class="mlbl">Ходов врага</div></div>
+            <div class="mcard"><div class="mval" id="m-suff">0</div><div class="mlbl">Удушение</div></div>
+          </div>
+        </div>
+
+        <div class="card moves-card">
+          <div class="card-lbl">Ходы партии</div>
+          <div class="moves" id="moves"></div>
+        </div>
+
+        <details class="card algo-card" id="algo-details" open>
+          <summary class="algo-summary">Подсказка алгоритма (компас)</summary>
+          <div id="opening-compass" class="algo-body">
+            <div class="algo-ord" id="open-algo-ord"></div>
+            <div class="rule-row" id="or-0" style="display:none">0. Исключение по позиции (&lt;-1.10 п.) — смотри Подсказку</div>
+            <div class="rule-row" id="or-1">1. Шах королю — побей, закрой (c/Nd/Bd/Ne) или уйди</div>
+            <div class="rule-row" id="or-2">2. У врага в минусе фигура или пустой центр — забери (не Bg7/Bg2 за пешкой)</div>
+            <div class="rule-row" id="or-3">3. У тебя в минусе фигура, f7/f2 или d6/e6 (d3/e3, включая связку f7 на g6) — забери, закрой или уведи</div>
+            <div class="rule-row" id="or-4">4. Контакт пешек — h4→h6, h5→g5, f4→g5×f4; при готовых e+d сбей упёртую в центр пешку</div>
+            <div class="rule-row" id="or-5">5. Следующий шаг порядка (без подставы, вилки, f7/f2 и луча от С/Ф на a8/a1 при b6/b3)</div>
+          </div>
+          <div id="mid-compass" class="algo-body hidden">
+            <div class="algo-ord" id="mid-algo-ord"></div>
+            <div class="rule-row" id="mr-1">1. Тактика 2 хода / Срыв врага — проверь шахи, вилки, связки и висячие фигуры</div>
+            <div class="rule-row" id="mr-2">2. Размен активной фигуры (83.6%) — меняй фигуры врага в центре и на своей половине</div>
+            <div class="rule-row" id="mr-3">3. Парковка короля — при ферзях уйди в 0-0 (если не горят оба фланга); без ферзей держи центр</div>
+            <div class="rule-row" id="mr-4">4. Рычаг Удава — закрыт центр: C или B; штурм на короля / 0-0-0: B; вскрыт: C только после 0-0</div>
+            <div class="rule-row" id="mr-5">5. Маршруты и Удушение — переводи Ф/К/Л на эталонные поля, сжимая ходы врага</div>
+          </div>
+        </details>
+      </section>
+    </main>
+  </div>
+
+  <script src="./data/clusters_data.js"></script>
+  <script defer src="./js/chess_core.js"></script>
+  <script defer src="./js/hippo_rules.js"></script>
+  <script defer src="./js/engine.js"></script>
+  <script defer src="./js/trainer.js"></script>
+  <script defer src="./js/app.js"></script>
+</body>
+</html>

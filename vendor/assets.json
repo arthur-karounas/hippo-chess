@@ -1,0 +1,6 @@
+{
+  "entry": "./vendor/stockfish.js",
+  "files": [
+    "./vendor/stockfish.js"
+  ]
+}
