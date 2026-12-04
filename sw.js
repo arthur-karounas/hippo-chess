@@ -1,10 +1,11 @@
-const CACHE_NAME = 'hippo-pwa-v4';
+const CACHE_NAME = 'hippo-pwa-v8';
 const CORE_ASSETS = [
   './',
   './index.html',
   './manifest.webmanifest',
   './icon.svg',
   './css/app.css',
+  './data/formal_opening.js',
   './data/clusters_data.js',
   './js/chess_core.js',
   './js/hippo_rules.js',
@@ -21,7 +22,10 @@ const OPTIONAL_ASSETS = [
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE_NAME);
-    await cache.addAll(CORE_ASSETS);
+    await Promise.all(CORE_ASSETS.map(async (u) => {
+      const resp = await fetch(u, { cache: 'reload' });
+      if (resp.ok) await cache.put(u, resp);
+    }));
     await Promise.allSettled(OPTIONAL_ASSETS.map((u) => cache.add(u)));
 
     try {
@@ -59,12 +63,38 @@ self.addEventListener('fetch', (event) => {
 
   if (!isSameOrigin && !isStockfishCdn) return;
 
+  const isMutableCore = isSameOrigin && (
+    req.mode === 'navigate' ||
+    url.pathname.endsWith('formal_opening.js') ||
+    url.pathname.includes('/js/') ||
+    url.pathname.includes('/css/') ||
+    url.pathname.endsWith('index.html')
+  );
+
   event.respondWith((async () => {
     const cache = await caches.open(CACHE_NAME);
-    const cached = await caches.match(req, { ignoreSearch: true });
-    if (cached) {
-      return cached;
+    if (isMutableCore) {
+      try {
+        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const tid = ctrl ? setTimeout(() => ctrl.abort(), 1500) : null;
+        const netResp = await fetch(req, { cache: 'no-store', signal: ctrl ? ctrl.signal : undefined });
+        if (tid) clearTimeout(tid);
+        if (netResp && netResp.ok) {
+          cache.put(req, netResp.clone()).catch(() => {});
+          return netResp;
+        }
+      } catch (_) {}
+      const cachedCore = await caches.match(req, { ignoreSearch: true });
+      if (cachedCore) return cachedCore;
+      if (req.mode === 'navigate') {
+        const fb = await caches.match('./index.html');
+        if (fb) return fb;
+      }
+      return new Response('', { status: 503, statusText: 'Offline' });
     }
+
+    const cached = await caches.match(req, { ignoreSearch: true });
+    if (cached) return cached;
     try {
       const netResp = await fetch(req);
       if (netResp && (netResp.ok || netResp.type === 'opaque')) {
@@ -72,10 +102,6 @@ self.addEventListener('fetch', (event) => {
       }
       return netResp;
     } catch (_) {
-      if (req.mode === 'navigate') {
-        const fallback = await caches.match('./index.html');
-        if (fallback) return fallback;
-      }
       return new Response('', { status: 503, statusText: 'Offline' });
     }
   })());

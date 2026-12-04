@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
   <link rel="icon" type="image/svg+xml" href="./icon.svg">
-  <link rel="stylesheet" href="./css/app.css">
+  <link rel="stylesheet" href="./css/app.css?v=7">
 </head>
 <body>
   <div class="app">
@@ -32,11 +32,14 @@
         <button id="pref-black" class="btn seg" type="button">Чёрные</button>
         <button id="pref-white" class="btn seg" type="button">Белые</button>
       </div>
+      <div class="filter-row hidden" id="strat-row">
+        <select id="strat-sel" aria-label="Дебютная стратегия"></select>
+      </div>
       <div class="filter-row">
         <select id="cat-sel" aria-label="Категория позиций"></select>
       </div>
       <div class="mode-row">
-        <button id="mode-btn" class="btn active" type="button">Режим: Узор</button>
+        <button id="mode-btn" class="btn active" type="button">Режим: Формула</button>
         <button id="btn-replay" class="btn" type="button">Сначала</button>
       </div>
     </section>
@@ -79,15 +82,12 @@
         </div>
 
         <details class="card algo-card" id="algo-details" open>
-          <summary class="algo-summary">Подсказка алгоритма (компас)</summary>
+          <summary class="algo-summary">Алгоритм активной стратегии</summary>
           <div id="opening-compass" class="algo-body">
+            <div class="algo-spec" id="open-algo-spec"></div>
             <div class="algo-ord" id="open-algo-ord"></div>
-            <div class="rule-row" id="or-0" style="display:none">0. Исключение по позиции (&lt;-1.10 п.) — смотри Подсказку</div>
-            <div class="rule-row" id="or-1">1. Шах королю — побей, закрой (c/Nd/Bd/Ne) или уйди</div>
-            <div class="rule-row" id="or-2">2. У врага в минусе фигура или пустой центр — забери (не Bg7/Bg2 за пешкой)</div>
-            <div class="rule-row" id="or-3">3. У тебя в минусе фигура, f7/f2 или d6/e6 (d3/e3, включая связку f7 на g6) — забери, закрой или уведи</div>
-            <div class="rule-row" id="or-4">4. Контакт пешек — h4→h6, h5→g5, f4→g5×f4; при готовых e+d сбей упёртую в центр пешку</div>
-            <div class="rule-row" id="or-5">5. Следующий шаг порядка (без подставы, вилки, f7/f2 и луча от С/Ф на a8/a1 при b6/b3)</div>
+            <div id="open-algo-rules"></div>
+            <div class="algo-trace hidden" id="open-algo-trace"></div>
           </div>
           <div id="mid-compass" class="algo-body hidden">
             <div class="algo-ord" id="mid-algo-ord"></div>
@@ -102,11 +102,12 @@
     </main>
   </div>
 
-  <script src="./data/clusters_data.js"></script>
-  <script defer src="./js/chess_core.js"></script>
-  <script defer src="./js/hippo_rules.js"></script>
-  <script defer src="./js/engine.js"></script>
-  <script defer src="./js/trainer.js"></script>
-  <script defer src="./js/app.js"></script>
+  <script src="./data/formal_opening.js?v=7"></script>
+  <script src="./data/clusters_data.js?v=7"></script>
+  <script defer src="./js/chess_core.js?v=7"></script>
+  <script defer src="./js/hippo_rules.js?v=7"></script>
+  <script defer src="./js/engine.js?v=7"></script>
+  <script defer src="./js/trainer.js?v=7"></script>
+  <script defer src="./js/app.js?v=7"></script>
 </body>
 </html>
