@@ -94,22 +94,19 @@
   }
 
   function tokenToUci(tok, isBlack) {
-    const r1 = isBlack ? '7' : '2';
-    const r2 = isBlack ? '6' : '3';
-    const r4 = isBlack ? '8' : '1';
-    const mapping = {
-      g3: 'g' + r1 + 'g' + r2,
-      Bg2: 'f' + r4 + 'g' + r1,
-      d3: 'd' + r1 + 'd' + r2,
-      e3: 'e' + r1 + 'e' + r2,
-      Nd2: 'b' + r4 + 'd' + r1,
-      b3: 'b' + r1 + 'b' + r2,
-      Bb2: 'c' + r4 + 'b' + r1,
-      h3: 'h' + r1 + 'h' + r2,
-      Ne2: 'g' + r4 + 'e' + r1,
-      a3: 'a' + r1 + 'a' + r2
+    const whiteMap = {
+      a3: 'a2a3', b3: 'b2b3', c3: 'c2c3', d3: 'd2d3', e3: 'e2e3', f3: 'f2f3', g3: 'g2g3', h3: 'h2h3',
+      a4: 'a2a4', b4: 'b2b4', c4: 'c2c4', d4: 'd2d4', e4: 'e2e4', f4: 'f2f4', g4: 'g2g4', h4: 'h2h4',
+      Nd2: 'b1d2', Nc3: 'b1c3', Na3: 'b1a3',
+      Ne2: 'g1e2', Nf3: 'g1f3', Nh3: 'g1h3',
+      Bb2: 'c1b2', Bd2: 'c1d2', Be3: 'c1e3', Bf4: 'c1f4', Bg5: 'c1g5', Ba3: 'c1a3',
+      Bg2: 'f1g2', Be2: 'f1e2', Bd3: 'f1d3', Bc4: 'f1c4', Bb5: 'f1b5',
+      Qc2: 'd1c2', Qd2: 'd1d2', Qe2: 'd1e2',
+      'O-O': 'e1g1', 'O-O-O': 'e1c1'
     };
-    return mapping[tok];
+    const u = whiteMap[tok];
+    if (!u || !isBlack) return u;
+    return u[0] + (9 - parseInt(u[1], 10)) + u[2] + (9 - parseInt(u[3], 10));
   }
 
   function realDefs(board, sideColor, sq) {
@@ -616,6 +613,1020 @@
     }
   };
 
+  const DEFAULT_FORMAL_SPEC = {
+    version: 1,
+    source: 'default_pure_formal_v1',
+    mode: 'L2_UNIFIED_2PLY',
+    order: ['g3', 'Bg2', 'e3', 'd3', 'h3', 'Nd2', 'Ne2', 'a3', 'b3', 'Bb2'],
+    tauCp: 95,
+    pieceValues: { P: 100, N: 315, B: 330, R: 500, Q: 900, K: 0 },
+    qDepth: 4
+  };
+
+  function pValCp(pt, pv) {
+    if (pt === C.PAWN) return pv.P;
+    if (pt === C.KNIGHT) return pv.N;
+    if (pt === C.BISHOP) return pv.B;
+    if (pt === C.ROOK) return pv.R;
+    if (pt === C.QUEEN) return pv.Q;
+    return 0;
+  }
+
+  function evalMaterial(board, pv) {
+    const turn = board.turn;
+    let score = 0;
+    for (let sq = 0; sq < 64; sq++) {
+      const v = board.cells[sq];
+      if (v === 0) continue;
+      const val = pValCp(Math.abs(v), pv);
+      score += ((v > 0) === turn) ? val : -val;
+    }
+    return score;
+  }
+
+  function qSearchMaterial(board, alpha, beta, qd, allowChecks, pv) {
+    const inChk = board.isCheck();
+    if (!inChk) {
+      const stand = evalMaterial(board, pv);
+      if (stand >= beta) return beta;
+      if (stand > alpha) alpha = stand;
+      if (qd <= 0) return alpha;
+      const cands = [];
+      const seen = new Set();
+      const caps = board.legalCapturesFast();
+      for (let i = 0; i < caps.length; i++) {
+        const m = caps[i];
+        seen.add((m.from << 10) | (m.to << 4) | (m.promotion || 0));
+        const av = Math.abs(board.cells[m.from]);
+        const tv = Math.abs(board.cells[m.to]) || C.PAWN;
+        let prio = pValCp(tv, pv) * 10 - pValCp(av, pv);
+        if (m.promotion) prio += 8000;
+        cands.push([prio, m]);
+      }
+      if (allowChecks) {
+        const ek = board.king(!board.turn);
+        const ekf = ek !== -1 ? (ek & 7) : 4;
+        const ekr = ek !== -1 ? (ek >> 3) : 4;
+        const allM = board.legalMoves();
+        for (let i = 0; i < allM.length; i++) {
+          const m = allM[i];
+          const key = (m.from << 10) | (m.to << 4) | (m.promotion || 0);
+          if (seen.has(key)) continue;
+          const tf = m.to & 7, tr = m.to >> 3;
+          const ff = m.from & 7, fr = m.from >> 3;
+          const near = (
+            tf === ekf || tr === ekr || Math.abs(tf - ekf) === Math.abs(tr - ekr)
+            || (Math.abs(tf - ekf) + Math.abs(tr - ekr) === 3)
+            || ff === ekf || fr === ekr || Math.abs(ff - ekf) === Math.abs(fr - ekr)
+          );
+          if (near && board.givesCheck(m)) cands.push([500, m]);
+        }
+      }
+      cands.sort((a, b) => b[0] - a[0]);
+      for (let i = 0; i < cands.length; i++) {
+        const nxt = board.copyFast();
+        nxt.pushFast(cands[i][1]);
+        const val = -qSearchMaterial(nxt, -beta, -alpha, qd - 1, false, pv);
+        if (val >= beta) return beta;
+        if (val > alpha) alpha = val;
+      }
+      return alpha;
+    } else {
+      const evasions = board.legalMoves();
+      if (evasions.length === 0) return -20000 - qd;
+      if (qd <= -2) return evalMaterial(board, pv);
+      evasions.sort((a, b) => (board.isCapture(b) ? 1 : 0) - (board.isCapture(a) ? 1 : 0));
+      for (let i = 0; i < evasions.length; i++) {
+        const nxt = board.copyFast();
+        nxt.pushFast(evasions[i]);
+        const val = -qSearchMaterial(nxt, -beta, -alpha, qd - 1, qd >= 3, pv);
+        if (val >= beta) return beta;
+        if (val > alpha) alpha = val;
+      }
+      return alpha;
+    }
+  }
+
+  function oppReplySearch(board, alpha, beta, qd, pv) {
+    const replies = board.legalMoves();
+    if (replies.length === 0) return board.isCheck() ? -20000 : 0;
+    if (board.isInsufficientMaterial()) return 0;
+    const ourK = board.king(!board.turn);
+    const kf = ourK !== -1 ? (ourK & 7) : 4;
+    const kr = ourK !== -1 ? (ourK >> 3) : 0;
+    const ordered = [];
+    for (let i = 0; i < replies.length; i++) {
+      const r = replies[i];
+      let prio = 0;
+      if (board.isCapture(r)) {
+        const av = Math.abs(board.cells[r.from]);
+        const tv = Math.abs(board.cells[r.to]) || C.PAWN;
+        prio += 2000 + pValCp(tv, pv) * 2 - pValCp(av, pv);
+      }
+      if (r.promotion) prio += 4000;
+      const tf = r.to & 7, tr = r.to >> 3;
+      if (tf === kf || tr === kr || Math.abs(tf - kf) === Math.abs(tr - kr) || Math.max(Math.abs(tf - kf), Math.abs(tr - kr)) <= 2) {
+        prio += 300;
+      }
+      ordered.push([prio, r]);
+    }
+    ordered.sort((a, b) => b[0] - a[0]);
+    for (let i = 0; i < ordered.length; i++) {
+      const nxt = board.copyFast();
+      nxt.pushFast(ordered[i][1]);
+      if (nxt.isCheck() && nxt.legalMoves().length === 0) return 19995;
+      const val = -qSearchMaterial(nxt, -beta, -alpha, qd, nxt.isCheck(), pv);
+      if (val >= beta) return beta;
+      if (val > alpha) alpha = val;
+    }
+    return alpha;
+  }
+
+  function evalV2(board, move, minCutoff, qd, pv) {
+    const nxt = board.copyFast();
+    nxt.pushFast(move);
+    const nxtLegal = nxt.legalMoves();
+    if (nxtLegal.length === 0) return nxt.isCheck() ? 20000 : 0;
+    if (nxt.isInsufficientMaterial()) return 0;
+    const betaOpp = minCutoff <= -29000 ? 30000 : (-minCutoff + 1);
+    return -oppReplySearch(nxt, -30000, betaOpp, qd, pv);
+  }
+
+  function midEvalLeaf(board, pv, checkThreats = true) {
+    const t = board.turn;
+    const o = !t;
+    const cells = board.cells;
+    let mat = 0;
+    let wPos = 0;
+    let wbCnt = 0;
+    let bbCnt = 0;
+    let wHasQ = false;
+    let bHasQ = false;
+    let wkSq = -1;
+    let bkSq = -1;
+    const wPFiles = [0, 0, 0, 0, 0, 0, 0, 0];
+    const bPFiles = [0, 0, 0, 0, 0, 0, 0, 0];
+    const wRooks = [];
+    const bRooks = [];
+    const ourMajMin = [];
+
+    for (let sq = 0; sq < 64; sq++) {
+      const v = cells[sq];
+      if (v === 0) continue;
+      const pt = Math.abs(v);
+      const col = v > 0;
+      const f = sq & 7;
+      const r = sq >> 3;
+      const inC4 = (f === 3 || f === 4) && (r === 3 || r === 4);
+      const inC16 = f >= 2 && f <= 5 && r >= 2 && r <= 5;
+      const cp = pValCp(pt, pv);
+      mat += (col === t) ? cp : -cp;
+      if (col === t && pt >= C.KNIGHT && pt <= C.QUEEN) ourMajMin.push(sq);
+
+      if (pt === C.PAWN) {
+        if (col) {
+          wPFiles[f]++;
+          if (inC4) wPos += 12;
+          if (inC16) wPos += 6;
+          if (r >= 5) wPos += 14;
+        } else {
+          bPFiles[f]++;
+          if (inC4) wPos -= 12;
+          if (inC16) wPos -= 6;
+          if (r <= 2) wPos -= 14;
+        }
+      } else if (pt === C.KNIGHT) {
+        let d = (inC16 ? 14 : 0) + (inC4 ? 10 : 0) - ((f === 0 || f === 7) ? 14 : 0);
+        if (col) { if (r === 0) d -= 12; wPos += d; } else { if (r === 7) d -= 12; wPos -= d; }
+      } else if (pt === C.BISHOP) {
+        let d = inC16 ? 8 : 0;
+        if (col) { wbCnt++; if (r === 0) d -= 10; wPos += d; } else { bbCnt++; if (r === 7) d -= 10; wPos -= d; }
+      } else if (pt === C.ROOK) {
+        const cd = (f >= 2 && f <= 4) ? 10 : 0;
+        if (col) { wPos += cd + (r === 6 ? 15 : 0); wRooks.push(f); } else { wPos -= cd + (r === 1 ? 15 : 0); bRooks.push(f); }
+      } else if (pt === C.QUEEN) {
+        if (col) { wHasQ = true; if (r === 1 || r === 2) wPos += 8; } else { bHasQ = true; if (r === 6 || r === 5) wPos -= 8; }
+      } else if (pt === C.KING) {
+        if (col) wkSq = sq; else bkSq = sq;
+      }
+    }
+
+    if (wbCnt >= 2) wPos += 15;
+    if (bbCnt >= 2) wPos -= 15;
+    for (const f of wRooks) { if (wPFiles[f] === 0) wPos += (bPFiles[f] === 0 ? 18 : 11); }
+    for (const f of bRooks) { if (bPFiles[f] === 0) wPos -= (wPFiles[f] === 0 ? 18 : 11); }
+    for (let f = 0; f < 8; f++) { if (wPFiles[f] >= 2) wPos -= 10; if (bPFiles[f] >= 2) wPos += 10; }
+
+    if (bHasQ && wkSq !== -1) {
+      if (cells[9] === C.BISHOP) wPos += 20;
+      if (cells[14] === C.BISHOP) wPos += 20;
+      if (cells[9] === C.BISHOP && cells[18] === C.KNIGHT && cells[10] === C.PAWN) wPos -= 18;
+      const wf = wkSq & 7, wr = wkSq >> 3;
+      if (wf >= 6 && (wr === 0 || (wr === 1 && wf === 7))) {
+        let sh = 0;
+        for (const s of [13, 14, 15, 21, 22, 23]) { if (cells[s] === C.PAWN) sh++; }
+        wPos += sh >= 3 ? 16 : -18;
+        if (cells[15] !== C.PAWN && cells[23] !== C.PAWN) wPos -= 42;
+        if (cells[14] !== C.PAWN && cells[22] !== C.PAWN) wPos -= 38;
+        if (checkThreats) {
+          for (const kAdj of board.attacks(wkSq)) {
+            if (cells[kAdj] === -C.QUEEN) wPos -= 65;
+            const ba = board.attackers(C.BLACK, kAdj);
+            if (ba.length >= 2 && ba.some((a) => cells[a] === -C.QUEEN) && board.attackers(C.WHITE, kAdj).length <= 1) {
+              wPos -= 290; break;
+            }
+          }
+        }
+      } else if (wr === 0 && wf >= 3 && wf <= 5) { wPos -= 24; }
+    }
+    if (wHasQ && bkSq !== -1) {
+      if (cells[49] === -C.BISHOP) wPos -= 20;
+      if (cells[54] === -C.BISHOP) wPos -= 20;
+      if (cells[49] === -C.BISHOP && cells[42] === -C.KNIGHT && cells[50] === -C.PAWN) wPos += 18;
+      const bf = bkSq & 7, br = bkSq >> 3;
+      if (bf >= 6 && (br === 7 || (br === 6 && bf === 7))) {
+        let sh = 0;
+        for (const s of [53, 54, 55, 45, 46, 47]) { if (cells[s] === -C.PAWN) sh++; }
+        wPos -= sh >= 3 ? 16 : -18;
+        if (cells[55] !== -C.PAWN && cells[47] !== -C.PAWN) wPos += 42;
+        if (cells[54] !== -C.PAWN && cells[46] !== -C.PAWN) wPos += 38;
+        if (checkThreats) {
+          for (const kAdj of board.attacks(bkSq)) {
+            if (cells[kAdj] === C.QUEEN) wPos += 65;
+            const wa = board.attackers(C.WHITE, kAdj);
+            if (wa.length >= 2 && wa.some((a) => cells[a] === C.QUEEN) && board.attackers(C.BLACK, kAdj).length <= 1) {
+              wPos += 290; break;
+            }
+          }
+        }
+      } else if (br === 7 && bf >= 3 && bf <= 5) { wPos += 24; }
+    }
+
+    const posStm = t === C.WHITE ? wPos : -wPos;
+    let threatPen = 0;
+    if (checkThreats) {
+      const hot = [];
+      let pawnHit = 0;
+      for (const sq of ourMajMin) {
+        const val = pValCp(Math.abs(cells[sq]), pv);
+        const oa = board.attackers(o, sq);
+        if (oa.length === 0) continue;
+        let minA = 1000;
+        for (const aSq of oa) { const av = pValCp(Math.abs(cells[aSq]), pv); if (av < minA) minA = av; }
+        if (val > minA) { hot.push(val - minA); if (minA === pv.P) pawnHit++; }
+        else {
+          const od = board.attackers(t, sq);
+          if (od.length === 0 || oa.length > od.length) hot.push(val);
+        }
+      }
+      if (hot.length >= 2) { hot.sort((a, b) => b - a); threatPen = Math.floor(hot[1] * 0.85); }
+      else if (hot.length === 1) { threatPen = pawnHit > 0 ? 36 : 18; }
+      let hangP = 0;
+      for (const psq of board.pieces(C.PAWN, t)) {
+        const pf = psq & 7;
+        if (pf >= 2 && pf <= 5) {
+          const poa = board.attackers(o, psq);
+          if (poa.length > 0) {
+            const pod = board.attackers(t, psq);
+            if (pod.length === 0 || poa.length > pod.length) hangP++;
+          }
+        }
+      }
+      if (hangP > 0) threatPen += hangP === 1 ? 40 : 75;
+    }
+    return mat + posStm - threatPen;
+  }
+
+  function midQSearch(board, alpha, beta, qd, pv) {
+    const inChk = board.isCheck();
+    if (!inChk) {
+      const stand = midEvalLeaf(board, pv, qd === 2);
+      if (stand >= beta) return beta;
+      if (stand > alpha) alpha = stand;
+      if (qd <= 0) return alpha;
+      const caps = board.legalCapturesFast();
+      const cands = [];
+      for (let i = 0; i < caps.length; i++) {
+        const m = caps[i];
+        const av = Math.abs(board.cells[m.from]);
+        const tv = Math.abs(board.cells[m.to]) || C.PAWN;
+        if (!m.promotion && stand + pValCp(tv, pv) + 190 <= alpha) continue;
+        cands.push([pValCp(tv, pv) * 10 - pValCp(av, pv) + (m.promotion ? 8000 : 0), m]);
+      }
+      cands.sort((a, b) => b[0] - a[0]);
+      for (let i = 0; i < cands.length; i++) {
+        const nxt = board.copyFast();
+        nxt.pushFast(cands[i][1]);
+        const val = -midQSearch(nxt, -beta, -alpha, qd - 1, pv);
+        if (val >= beta) return beta;
+        if (val > alpha) alpha = val;
+      }
+      return alpha;
+    } else {
+      const evasions = board.legalMoves();
+      if (evasions.length === 0) return -20000 - qd;
+      if (qd <= -2) return midEvalLeaf(board, pv);
+      evasions.sort((a, b) => (board.isCapture(b) ? 1 : 0) - (board.isCapture(a) ? 1 : 0));
+      for (let i = 0; i < evasions.length; i++) {
+        const nxt = board.copyFast();
+        nxt.pushFast(evasions[i]);
+        const val = -midQSearch(nxt, -beta, -alpha, qd - 1, pv);
+        if (val >= beta) return beta;
+        if (val > alpha) alpha = val;
+      }
+      return alpha;
+    }
+  }
+
+  function midOppReply(board, alpha, beta, qd, pv) {
+    const replies = board.legalMoves();
+    if (replies.length === 0) return board.isCheck() ? -20000 : 0;
+    if (board.isInsufficientMaterial()) return 0;
+    const ordered = [];
+    for (let i = 0; i < replies.length; i++) {
+      const r = replies[i];
+      let prio = 0;
+      if (board.isCapture(r)) {
+        const av = Math.abs(board.cells[r.from]);
+        const tv = Math.abs(board.cells[r.to]) || C.PAWN;
+        prio = (tv >= av ? 5000 : 1500) + pValCp(tv, pv) - pValCp(av, pv);
+      } else if (r.promotion) { prio = 6500; } else if (board.givesCheck(r)) { prio = 4200; }
+      ordered.push([prio, r]);
+    }
+    ordered.sort((a, b) => b[0] - a[0]);
+    for (let i = 0; i < ordered.length; i++) {
+      const nxt = board.copyFast();
+      nxt.pushFast(ordered[i][1]);
+      const val = -midQSearch(nxt, -beta, -alpha, qd, pv);
+      if (val >= beta) return beta;
+      if (val > alpha) alpha = val;
+    }
+    return alpha;
+  }
+
+  function evalV2Mid(board, move, minCutoff, qd, pv) {
+    const nxt = board.copyFast();
+    nxt.pushFast(move);
+    if (nxt.isInsufficientMaterial()) return 0;
+    const betaOpp = minCutoff <= -29000 ? 30000 : (-minCutoff + 1);
+    const vNws = midOppReply(nxt, betaOpp - 1, betaOpp, qd, pv);
+    if (vNws >= betaOpp || minCutoff <= -29000) return -vNws;
+    return -midOppReply(nxt, -30000, betaOpp, qd, pv);
+  }
+
+  const STRAT_SYNC_KEY = 'hippo_pwa_strat_sync_v2';
+
+  function normalizePresetItem(src, fallbackId, fallbackLabel) {
+    const order = Array.isArray(src.order) && src.order.length ? src.order.slice() : DEFAULT_FORMAL_SPEC.order.slice();
+    const mode = src.mode || DEFAULT_FORMAL_SPEC.mode;
+    const tauCp = typeof src.tauCp === 'number' ? src.tauCp : DEFAULT_FORMAL_SPEC.tauCp;
+    const id = src.id || fallbackId;
+    const stage = src.stage || (src.midCfg ? 'MIDDLEGAME' : 'OPENING');
+    const tauStr = tauCp >= 90000 ? '∞' : String(tauCp);
+    const label = src.label || fallbackLabel || `${mode.slice(0, 2)} τ=${tauStr} | ${order.slice(0, 4).join(' ')}...`;
+    return {
+      id,
+      label,
+      stage,
+      midCfg: src.midCfg || null,
+      version: src.version || DEFAULT_FORMAL_SPEC.version,
+      source: src.source || DEFAULT_FORMAL_SPEC.source,
+      mode,
+      order,
+      tauCp,
+      pieceValues: Object.assign({}, DEFAULT_FORMAL_SPEC.pieceValues, src.pieceValues || {}),
+      qDepth: typeof src.qDepth === 'number' ? src.qDepth : DEFAULT_FORMAL_SPEC.qDepth,
+      stats: src.stats || null
+    };
+  }
+
+  function midTokenToMove(board, tok, isBlack) {
+    const legal = board.legalMoves();
+    if (tok === 'O-O' || tok === 'O-O-O') {
+      const u = tok === 'O-O' ? (isBlack ? 'e8g8' : 'e1g1') : (isBlack ? 'e8c8' : 'e1c1');
+      return legal.find((m) => C.moveUci(m) === u) || null;
+    }
+    const mirrorRank = (rCh) => isBlack ? String(9 - parseInt(rCh, 10)) : rCh;
+    if (tok.length === 4 && tok[0] >= 'a' && tok[0] <= 'h' && tok[2] >= 'a' && tok[2] <= 'h') {
+      const u = isBlack ? (tok[0] + mirrorRank(tok[1]) + tok[2] + mirrorRank(tok[3])) : tok;
+      const exact = legal.find((m) => C.moveUci(m) === u);
+      if (exact) return exact;
+      const targetSq = u.slice(2, 4);
+      const srcW = tok.slice(0, 2);
+      if (tok[0] === tok[2]) {
+        return legal.find((m) => {
+          const p = board.pieceAt(m.from);
+          return p && p.type === C.PAWN && !board.isCapture(m) && C.squareName(m.to) === targetSq;
+        }) || null;
+      }
+      const expPt = srcW === 'd1' ? C.QUEEN : (['a1', 'f1', 'h1'].includes(srcW) ? C.ROOK : (['b1', 'g1', 'd2', 'e2', 'c3', 'f3'].includes(srcW) ? C.KNIGHT : (['c1', 'f1', 'b2', 'g2'].includes(srcW) ? C.BISHOP : 0)));
+      if (expPt) {
+        return legal.find((m) => {
+          const p = board.pieceAt(m.from);
+          return p && p.type === expPt && C.squareName(m.to) === targetSq;
+        }) || null;
+      }
+      return null;
+    }
+    if (tok.length === 2 && tok[0] >= 'a' && tok[0] <= 'h') {
+      const targetSq = tok[0] + mirrorRank(tok[1]);
+      for (const m of legal) {
+        const p = board.pieceAt(m.from);
+        if (p && p.type === C.PAWN && !board.isCapture(m) && C.squareName(m.to) === targetSq) return m;
+      }
+      return null;
+    }
+    const pMap = { Q: C.QUEEN, N: C.KNIGHT, R: C.ROOK, B: C.BISHOP, K: C.KING };
+    const pt = pMap[tok[0]];
+    if (!pt || tok.length < 3) return null;
+    const targetSq = tok[1] + mirrorRank(tok[2]);
+    for (const m of legal) {
+      const p = board.pieceAt(m.from);
+      if (p && p.type === pt && C.squareName(m.to) === targetSq) return m;
+    }
+    return null;
+  }
+
+  const PureFormalOpening = {
+    _activeOpenId: null,
+    _activeMidId: null,
+
+    _getStore(stage = 'opening') {
+      const isMid = stage === 'middlegame';
+      const raw = global.HIPPO_FORMAL_OPENING || {};
+      let all = [];
+      if (Array.isArray(raw.presets) && raw.presets.length > 0) {
+        all = raw.presets.map((p, idx) => normalizePresetItem(p, 'STRAT_' + idx));
+      } else if (Array.isArray(raw.order) && raw.order.length > 0) {
+        all = [normalizePresetItem(raw, raw.id || 'SAVED_MAIN', raw.label || `Сохранённая (${raw.order.slice(0, 4).join(' ')})`)];
+      }
+      let presets = all.filter((p) => (isMid ? p.stage === 'MIDDLEGAME' : p.stage !== 'MIDDLEGAME'));
+      if (!isMid && presets.length === 0) {
+        presets = [normalizePresetItem(DEFAULT_FORMAL_SPEC, 'DEFAULT', 'Базовая формула (τ=95)')];
+      }
+      if (isMid) {
+        presets.push({
+          id: 'BOA_DEFAULT',
+          label: 'Удав Stockfish (классический оракул)',
+          stage: 'MIDDLEGAME',
+          mode: 'BOA_SF',
+          order: [],
+          tauCp: 35,
+          midCfg: null,
+          pieceValues: DEFAULT_FORMAL_SPEC.pieceValues,
+          qDepth: 4
+        });
+      }
+      const rawFileId = isMid ? raw.activeMidId : raw.activeId;
+      const fileActiveId = (rawFileId && presets.some((p) => p.id === rawFileId)) ? rawFileId : presets[0].id;
+      const lsKey = STRAT_SYNC_KEY + '_' + (isMid ? 'MID' : 'OPEN');
+      let activeId = isMid ? this._activeMidId : this._activeOpenId;
+      if (!activeId || !presets.some((p) => p.id === activeId)) {
+        activeId = fileActiveId;
+        try {
+          const saved = JSON.parse(global.localStorage.getItem(lsKey) || 'null');
+          if (saved && saved.fileActiveId === fileActiveId && saved.userSelectedId && presets.some((p) => p.id === saved.userSelectedId)) {
+            activeId = saved.userSelectedId;
+          } else {
+            global.localStorage.setItem(lsKey, JSON.stringify({ fileActiveId, userSelectedId: fileActiveId }));
+          }
+        } catch (_) {}
+        if (isMid) this._activeMidId = activeId;
+        else this._activeOpenId = activeId;
+      }
+      return { presets, fileActiveId, activeId, lsKey };
+    },
+
+    getPresets(stage = 'opening') {
+      return this._getStore(stage).presets.map((p) => ({
+        id: p.id,
+        label: p.label,
+        stage: p.stage,
+        mode: p.mode,
+        tauCp: p.tauCp,
+        order: p.order.slice()
+      }));
+    },
+
+    getActiveId(stage = 'opening') {
+      return this._getStore(stage).activeId;
+    },
+
+    setActiveId(id, stage = 'opening') {
+      const isMid = stage === 'middlegame';
+      const store = this._getStore(stage);
+      const hit = store.presets.find((p) => p.id === id);
+      if (!hit) return this.getSpec(stage);
+      if (isMid) this._activeMidId = hit.id;
+      else this._activeOpenId = hit.id;
+      try {
+        global.localStorage.setItem(store.lsKey, JSON.stringify({ fileActiveId: store.fileActiveId, userSelectedId: hit.id }));
+      } catch (_) {}
+      return hit;
+    },
+
+    getSpec(stage = 'opening') {
+      const store = this._getStore(stage);
+      return store.presets.find((p) => p.id === store.activeId) || store.presets[0];
+    },
+
+    tokenDisplay(tok, isBlack) {
+      if (!isBlack || tok === 'O-O' || tok === 'O-O-O') return tok;
+      const mirror = { '1': '8', '2': '7', '3': '6', '4': '5', '5': '4' };
+      return tok.replace(/[1-5]/g, (d) => mirror[d] || d);
+    },
+
+    getOrderPairs(side) {
+      const spec = this.getSpec();
+      const isBlack = side === 'black';
+      return spec.order.map((tok) => [this.tokenDisplay(tok, isBlack), tokenToUci(tok, isBlack)]);
+    },
+
+    getSpecSummaryLines(side) {
+      const spec = this.getSpec();
+      const pv = spec.pieceValues;
+      const pStr = (v) => (v / 100).toFixed(2);
+      const tauP = pStr(spec.tauCp);
+      const lines = [
+        `Оценка материала: Пешка=${pStr(pv.P)}, Конь=${pStr(pv.N)}, Слон=${pStr(pv.B)}, Ладья=${pStr(pv.R)}, Ферзь=${pStr(pv.Q)}. Позиционная оценка отключена.`,
+        `Исход хода: твой ход → наихудший ответ соперника → все форсированные взятия (при шахе — защиты и шахи) на глубину ${spec.qDepth} полуходов.`
+      ];
+      if (spec.mode === 'L0_BLIND') {
+        lines.push('Порог потерь (L0): отключён — при отсутствии шаха ходы Порядка выполняются без проверки потерь.');
+      } else if (spec.mode === 'L1_SELF_INVARIANT') {
+        lines.push(`Порог потерь τ = ${tauP} п. (режим L1): допускается потеря до ${tauP} п. от текущего материала на доске. Свободные фигуры соперника не забираются, пока свой шаг Порядка не теряет больше ${tauP} п.`);
+      } else {
+        lines.push(`Порог отклонения τ = ${tauP} п. (режим L2): шаг Порядка выполняется, если уступает лучшему тактическому ходу на доске не более чем на ${tauP} п. (учитывает и твои потери, и оставленные под боем фигуры соперника).`);
+      }
+      return lines;
+    },
+
+    getFormalRules(side) {
+      const spec = this.getSpec();
+      const tauP = (spec.tauCp / 100).toFixed(2);
+      let r2 = '';
+      if (spec.mode === 'L0_BLIND') {
+        r2 = 'Возьми первый несыгранный и легальный ход из списка Порядка и сделай его без проверки потерь.';
+      } else if (spec.mode === 'L1_SELF_INVARIANT') {
+        r2 = `Проверяй оставшиеся легальные ходы Порядка по очереди слева направо. Сделай первый ход s, после которого потеря относительно текущего материала ≤ ${tauP} п. Если потеря > ${tauP} п. — пропусти шаг и проверь следующий.`;
+      } else {
+        r2 = `Проверяй оставшиеся легальные ходы Порядка по очереди слева направо. Сделай первый ход s, чей исход уступает лучшему тактическому ходу на доске ≤ ${tauP} п. Если разница > ${tauP} п. — пропусти шаг и проверь следующий.`;
+      }
+      const tieTxt = 'При равенстве исходов приоритет: 1) короткая рокировка 0-0 (если легальна); 2) оставшийся ход из Порядка (чем раньше в списке, тем выше); 3) ход пешкой, конём или слоном на свои 1–3 горизонтали; 4) прочие ходы не королём; 5) ход королём без рокировки.';
+      return [
+        { id: 'R1', title: '1. Твоему королю объявлен шах', expr: 'Перебери все легальные выходы из шаха и выбери ход с лучшим материальным исходом. ' + tieTxt },
+        { id: 'R2', title: '2. Шаха нет — выбор из Порядка', expr: r2 },
+        { id: 'R3', title: '3. Порядок завершён или все его ходы не прошли пункт 2', expr: 'Перебери все легальные ходы на доске и выбери ход с лучшим материальным исходом. ' + tieTxt }
+      ];
+    },
+
+    decide(board, side, playedUcis) {
+      const spec = this.getSpec();
+      const isBlack = side === 'black';
+      const pv = spec.pieceValues;
+      const qd = spec.qDepth;
+      const tau = spec.tauCp;
+      const legal = board.legalMoves();
+      const legalMap = new Map();
+      for (const m of legal) legalMap.set(C.moveUci(m), m);
+
+      const nextSteps = [];
+      const nextRank = new Map();
+      spec.order.forEach((tok, i) => {
+        const uci = tokenToUci(tok, isBlack);
+        if (!playedUcis.has(uci) && legalMap.has(uci)) {
+          nextSteps.push({
+            step: i + 1,
+            tok: this.tokenDisplay(tok, isBlack),
+            uci,
+            move: legalMap.get(uci)
+          });
+          nextRank.set(uci, i + 1);
+        }
+      });
+
+      const tiePrio = (m) => {
+        const u = C.moveUci(m);
+        if (board.isCastling(m) && C.squareFile(m.to) === 6) return 60;
+        if (nextRank.has(u)) return 50 - nextRank.get(u);
+        const p = board.pieceAt(m.from);
+        if (p && p.type <= C.BISHOP && relRank(m.to, isBlack) <= 3) return 25;
+        if (p && p.type === C.KING) return 0;
+        return 10;
+      };
+
+      if (board.isCheck()) {
+        const sorted = legal.slice().sort((a, b) => tiePrio(b) - tiePrio(a));
+        let bestM = sorted[0], bestV2 = -30000, bestTie = -1;
+        for (const m of sorted) {
+          const v = evalV2(board, m, -30000, qd, pv);
+          const tp = tiePrio(m);
+          if (v > bestV2 || (v === bestV2 && tp > bestTie)) {
+            bestV2 = v; bestM = m; bestTie = tp;
+          }
+        }
+        const fmtP = (cp) => (cp > 0 ? '+' : '') + (cp / 100).toFixed(2);
+        const chUci = C.moveUci(bestM);
+        return {
+          move: bestM,
+          ruleId: 'R1_CHECK',
+          formalReason: `Пункт 1 (Шах): ${board.san(bestM)} — лучший исход ${fmtP(bestV2)} п.`,
+          trace: { activeRule: 'R1', inCheck: true, bestV2, chosenUci: chUci, mode: spec.mode, tauCp: tau, tested: [] }
+        };
+      }
+
+      const fmtP = (cp) => (cp > 0 ? '+' : '') + (cp / 100).toFixed(2);
+      const tauP = (tau / 100).toFixed(2);
+
+      if (spec.mode === 'L0_BLIND') {
+        if (nextSteps.length > 0) {
+          const s = nextSteps[0];
+          return {
+            move: s.move,
+            ruleId: 'R2_ORDER_' + s.step,
+            formalReason: `Пункт 2 (строгий порядок, шаг ${s.step}/${spec.order.length}): ${s.tok}`,
+            trace: { activeRule: 'R2', inCheck: false, chosenUci: s.uci, mode: spec.mode, tauCp: tau, tested: [{ tok: s.tok, v2: 0, delta: 0, pass: true }] }
+          };
+        }
+        const sorted = legal.slice().sort((a, b) => tiePrio(b) - tiePrio(a));
+        let bestM = sorted[0], bestV2 = -30000, bestTie = -1;
+        for (const m of sorted) {
+          const v = evalV2(board, m, -30000, qd, pv);
+          const tp = tiePrio(m);
+          if (v > bestV2 || (v === bestV2 && tp > bestTie)) {
+            bestV2 = v; bestM = m; bestTie = tp;
+          }
+        }
+        return {
+          move: bestM,
+          ruleId: 'R3_FALLBACK',
+          formalReason: `Пункт 3 (порядок завершён): ${board.san(bestM)} — исход ${fmtP(bestV2)} п.`,
+          trace: { activeRule: 'R3', inCheck: false, bestV2, chosenUci: C.moveUci(bestM), mode: spec.mode, tauCp: tau, tested: [] }
+        };
+      }
+
+      if (spec.mode === 'L1_SELF_INVARIANT') {
+        const refCp = evalMaterial(board, pv);
+        const minOk = refCp - tau;
+        const tested = [];
+        for (const s of nextSteps) {
+          const v2 = evalV2(board, s.move, minOk, qd, pv);
+          const delta = refCp - v2;
+          const pass = v2 >= minOk;
+          tested.push({ tok: s.tok, v2, delta, pass });
+          if (pass) {
+            return {
+              move: s.move,
+              ruleId: 'R2_ORDER_' + s.step,
+              formalReason: `Пункт 2 (шаг ${s.step}/${spec.order.length}: ${s.tok}) — потеря ${(delta / 100).toFixed(2)} п. ≤ ${tauP} п.`,
+              trace: { activeRule: 'R2', inCheck: false, bestV2: refCp, chosenUci: s.uci, mode: spec.mode, tauCp: tau, tested }
+            };
+          }
+        }
+        const sorted = legal.slice().sort((a, b) => tiePrio(b) - tiePrio(a));
+        let bestM = sorted[0], bestV2 = -30000, bestTie = -1;
+        for (const m of sorted) {
+          const cutoff = bestV2 <= -29000 ? -30000 : bestV2;
+          const v = evalV2(board, m, cutoff, qd, pv);
+          const tp = tiePrio(m);
+          if (v > bestV2 || (v === bestV2 && tp > bestTie)) {
+            bestV2 = v; bestM = m; bestTie = tp;
+          }
+        }
+        return {
+          move: bestM,
+          ruleId: 'R3_FALLBACK',
+          formalReason: `Пункт 3 (резерв, ходы порядка теряют > ${tauP} п.): ${board.san(bestM)} — исход ${fmtP(bestV2)} п.`,
+          trace: { activeRule: 'R3', inCheck: false, bestV2, chosenUci: C.moveUci(bestM), mode: spec.mode, tauCp: tau, tested }
+        };
+      }
+
+      const orderedAll = legal.slice().sort((a, b) => {
+        const pa = (board.isCapture(a) ? 1000 : 0) + (a.promotion ? 500 : 0) + tiePrio(a);
+        const pb = (board.isCapture(b) ? 1000 : 0) + (b.promotion ? 500 : 0) + tiePrio(b);
+        return pb - pa;
+      });
+      let bestV2 = -30000;
+      let bestM = orderedAll[0];
+      for (const m of orderedAll) {
+        const cutoff = bestV2 <= -29000 ? -30000 : (bestV2 + 1);
+        const v = evalV2(board, m, cutoff, qd, pv);
+        if (v > bestV2) {
+          bestV2 = v;
+          bestM = m;
+        }
+      }
+      const minOk = bestV2 - tau;
+      const tested = [];
+      for (const s of nextSteps) {
+        const v2 = evalV2(board, s.move, minOk, qd, pv);
+        const delta = bestV2 - v2;
+        const pass = v2 >= minOk;
+        tested.push({ tok: s.tok, v2, delta, pass });
+        if (pass) {
+          return {
+            move: s.move,
+            ruleId: 'R2_ORDER_' + s.step,
+            formalReason: `Пункт 2 (шаг ${s.step}/${spec.order.length}: ${s.tok}) — разница с лучшим ${(delta / 100).toFixed(2)} п. ≤ ${tauP} п.`,
+            trace: { activeRule: 'R2', inCheck: false, bestV2, chosenUci: s.uci, mode: spec.mode, tauCp: tau, tested }
+          };
+        }
+      }
+      return {
+        move: bestM,
+        ruleId: 'R3_FALLBACK',
+        formalReason: `Пункт 3 (резерв, разница по порядку > ${tauP} п.): ${board.san(bestM)} — исход ${fmtP(bestV2)} п.`,
+        trace: { activeRule: 'R3', inCheck: false, bestV2, chosenUci: C.moveUci(bestM), mode: spec.mode, tauCp: tau, tested }
+      };
+    },
+
+    chooseMove(board, side, playedUcis) {
+      const res = this.decide(board, side, playedUcis);
+      return [res.move, res.ruleId];
+    },
+
+    getMidOrderPairs(side) {
+      const spec = this.getSpec('middlegame');
+      const isBlack = side === 'black';
+      return (spec.order || []).map((tok) => [this.tokenDisplay(tok, isBlack), this.tokenDisplay(tok, isBlack)]);
+    },
+
+    getMidSpecSummaryLines(side) {
+      const spec = this.getSpec('middlegame');
+      if (spec.mode === 'BOA_SF') return [];
+      const mc = spec.midCfg || {};
+      const tauP = (spec.tauCp / 100).toFixed(2);
+      const alwaysOo = mc.king_rule === 'ALWAYS_OO' || mc.king_rule === 'OO_ALWAYS';
+      const tradeOwn = mc.trade_rule === 'OWN_HALF' || mc.trade_rule === 'TRADE_ACTIVE';
+      const tradeAny = mc.trade_rule === 'ANY_EQUAL' || mc.trade_rule === 'TRADE_ALL_EQUAL';
+      return [
+        `Режим миттельшпиля: ${spec.mode} | Допустимый порог τ = ${tauP} п. | Проверка тактики: 2 хода + взятия.`,
+        `Король: ${mc.king_rule === 'OO_IF_QUEENS' ? '0-0 при ферзях (без штурма фланга)' : (alwaysOo ? '0-0 при первой возможности' : 'остаётся на месте')} | Размены: ${tradeOwn ? 'равные фигуры на 1–4 рядах' : (tradeAny ? 'любые равные фигуры' : 'только с выигрышем материала')}.`
+      ];
+    },
+
+    getMidFormalRules(side) {
+      const spec = this.getSpec('middlegame');
+      if (spec.mode === 'BOA_SF') return [];
+      const mc = spec.midCfg || {};
+      const alwaysOo = mc.king_rule === 'ALWAYS_OO' || mc.king_rule === 'OO_ALWAYS';
+      const tradeOwn = mc.trade_rule === 'OWN_HALF' || mc.trade_rule === 'TRADE_ACTIVE';
+      const tradeAny = mc.trade_rule === 'ANY_EQUAL' || mc.trade_rule === 'TRADE_ALL_EQUAL';
+      const tauP = spec.tauCp >= 90000 ? '∞' : (spec.tauCp / 100).toFixed(2);
+      return [
+        { id: 'R1', title: '1. Шах королю', expr: 'Выбери легальный выход из шаха с лучшим 2-ходовым материальным исходом.' },
+        { id: 'R2', title: '2. Парковка короля', expr: mc.king_rule === 'OO_IF_QUEENS' ? `Если есть оба ферзя, нет штурма пешек на королевском фланге и 0-0 укладывается в порог ≤ ${tauP} п. — сделай 0-0.` : (alwaysOo ? `Если легальна 0-0 (в пределах порога ≤ ${tauP} п.) — сделай 0-0.` : 'Рокировка по правилу отключена — переходи к пункту 3.') },
+        { id: 'R3', title: '3. Размены фигур', expr: tradeOwn ? `Если есть размен равной/старшей фигуры врага (К/С/Л/Ф) на своих 1–4 рядах в пределах порога — бей.` : (tradeAny ? `Если есть размен любой равной/старшей фигуры врага в пределах порога — бей.` : 'Равные размены специально не ищутся — переходи к пункту 4.') },
+        { id: 'R4', title: '4. Маршруты фигур и рычаги по списку', expr: `Проверяй список манёвров и подрывов слева направо. Сделай первый несыгранный легальный ход списка с потерей/разницей ≤ ${tauP} п.` },
+        { id: 'R5', title: '5. Резерв', expr: `Выбери лучший 2-ходовый ход${mc.boa_tie ? ' (при равенстве до 0.20 п. — ход с максимальным сжатием ходов соперника)' : ''}.` }
+      ];
+    },
+
+    decideMid(board, side, playedTokens) {
+      const spec = this.getSpec('middlegame');
+      const isBlack = side === 'black';
+      const scol = isBlack ? C.BLACK : C.WHITE;
+      const pv = spec.pieceValues;
+      const qd = spec.qDepth || 3;
+      const tau = spec.tauCp;
+      const tauP = (tau / 100).toFixed(2);
+      const mc = spec.midCfg || { king_rule: 'OO_IF_QUEENS', trade_rule: 'OWN_HALF', lever_rule: 'CLOSED_C_ELSE_B', boa_tie: true };
+      const fmtP = (cp) => (cp > 0 ? '+' : '') + (cp / 100).toFixed(2);
+      const legal = board.legalMoves();
+      const qdMid = 2;
+      const mkSq = board.king(scol);
+      const mkFile = mkSq !== -1 ? C.squareFile(mkSq) : 4;
+      const okSq = board.king(!scol);
+      const oppOoo = okSq !== -1 && C.squareFile(okSq) <= 2;
+      const ksStorm = board.pieces(C.PAWN, !scol).some((sq) => relRank(sq, isBlack) <= 5 && C.squareFile(sq) >= 6);
+      const queensOn = board.pieces(C.QUEEN, scol).length > 0 && board.pieces(C.QUEEN, !scol).length > 0;
+
+      const planRank = new Map();
+      for (let i = 0; i < spec.order.length; i++) {
+        const mvP = midTokenToMove(board, spec.order[i], isBlack);
+        if (mvP) {
+          const u = C.moveUci(mvP);
+          const disp = this.tokenDisplay(spec.order[i], isBlack);
+          if ((!playedTokens || (!playedTokens.has(disp) && !playedTokens.has(u))) && !planRank.has(u)) {
+            planRank.set(u, i + 1);
+          }
+        }
+      }
+
+      const tiePrio = (m) => {
+        const u = C.moveUci(m);
+        let sc = 0;
+        if (board.isCastling(m) && C.squareFile(m.to) === 6) sc += 55;
+        if (planRank.has(u)) sc += 45 - planRank.get(u);
+        const p = board.pieceAt(m.from);
+        const rr = relRank(m.to, isBlack);
+        const f = C.squareFile(m.to);
+        if (p && (p.type === C.KNIGHT || p.type === C.ROOK || p.type === C.QUEEN) && rr >= 2 && rr <= 5 && f >= 2 && f <= 5) sc += 22;
+        else if (p && p.type <= C.BISHOP && rr <= 3) sc += 15;
+        if (p && p.type === C.PAWN && mkFile >= 5 && f >= 5 && queensOn) sc -= 20;
+        if (p && p.type === C.KING && !board.isCastling(m) && queensOn) sc -= 15;
+        return sc;
+      };
+
+      if (board.isCheck()) {
+        const sorted = legal.slice().sort((a, b) => tiePrio(b) - tiePrio(a));
+        let bestM = sorted[0], bestV2 = -30000, bestTie = -999;
+        for (const m of sorted) {
+          const v = evalV2Mid(board, m, -30000, qdMid, pv);
+          const tp = tiePrio(m);
+          if (v > bestV2 || (v === bestV2 && tp > bestTie)) { bestV2 = v; bestM = m; bestTie = tp; }
+        }
+        return {
+          move: bestM,
+          ruleId: 'R1_CHECK',
+          formalReason: `Пункт 1 (Шах): ${board.san(bestM)} — исход ${fmtP(bestV2)} п.`,
+          trace: { activeRule: 'R1', inCheck: true, bestV2, chosenUci: C.moveUci(bestM), mode: spec.mode, tauCp: tau, tested: [] }
+        };
+      }
+
+      let refCp = 0;
+      let minOk = -99999;
+      let bestV2 = null;
+      let bestM = null;
+      const candScores = new Map();
+      if (spec.mode === 'L1_SELF_INVARIANT') {
+        refCp = midEvalLeaf(board, pv);
+        minOk = refCp - tau;
+      } else if (spec.mode !== 'L0_BLIND') {
+        const orderedAll = legal.slice().sort((a, b) => {
+          const pa = (board.isCapture(a) ? 1000 : 0) + (a.promotion ? 500 : 0) + tiePrio(a);
+          const pb = (board.isCapture(b) ? 1000 : 0) + (b.promotion ? 500 : 0) + tiePrio(b);
+          return pb - pa;
+        });
+        bestV2 = -30000;
+        bestM = orderedAll[0];
+        for (const m of orderedAll) {
+          const cutoff = bestV2 <= -29000 ? -30000 : (bestV2 + 1);
+          const v = evalV2Mid(board, m, cutoff, qdMid, pv);
+          if (v > bestV2 || bestV2 <= -29000) candScores.set(C.moveUci(m), v);
+          if (v > bestV2) { bestV2 = v; bestM = m; }
+        }
+        refCp = bestV2;
+        minOk = bestV2 - tau;
+      }
+
+      const ooM = midTokenToMove(board, 'O-O', isBlack);
+      const alwaysOo = mc.king_rule === 'ALWAYS_OO' || mc.king_rule === 'OO_ALWAYS';
+      if (ooM && (alwaysOo || (mc.king_rule === 'OO_IF_QUEENS' && queensOn && !oppOoo && !ksStorm))) {
+        const hSh = isBlack ? S.H6 : S.H3;
+        let ooSafe = true;
+        if (queensOn && pieceEq(board.pieceAt(hSh), C.PAWN, scol)) {
+          const tOo = board.copyFast();
+          tOo.pushFast(ooM);
+          if (tOo.attackers(!scol, hSh).length > realDefs(tOo, scol, hSh)) ooSafe = false;
+        }
+        const vOo = spec.mode === 'L0_BLIND' ? 0 : evalV2Mid(board, ooM, minOk, qdMid, pv);
+        if ((ooSafe || spec.mode === 'L0_BLIND') && (spec.mode === 'L0_BLIND' || vOo >= minOk)) {
+          return {
+            move: ooM,
+            ruleId: 'R2_KING',
+            formalReason: `Пункт 2 (Король 0-0): разница ${((refCp - vOo) / 100).toFixed(2)} п. ≤ ${tauP} п.`,
+            trace: { activeRule: 'R2', inCheck: false, bestV2: refCp, chosenUci: C.moveUci(ooM), mode: spec.mode, tauCp: tau, tested: [{ tok: 'O-O', v2: vOo, delta: refCp - vOo, pass: true }] }
+          };
+        }
+      }
+
+      if (mc.trade_rule !== 'NONE' && mc.trade_rule !== 'NO_EQUAL_TRADE') {
+        const tradeOwn = mc.trade_rule === 'OWN_HALF' || mc.trade_rule === 'TRADE_ACTIVE';
+        const tradeMin = spec.mode === 'L0_BLIND' ? -99999 : Math.max(minOk, refCp - 30);
+        let bestTrM = null, bestTrV = -30000;
+        for (const m of legal) {
+          if (!board.isCapture(m)) continue;
+          const p = board.pieceAt(m.from);
+          const tgt = board.pieceAt(m.to);
+          if (!p || !tgt || p.type < C.KNIGHT || tgt.type < p.type) continue;
+          if (tradeOwn && relRank(m.to, isBlack) > 4) continue;
+          const v = spec.mode === 'L0_BLIND' ? 0 : evalV2Mid(board, m, tradeMin, qdMid, pv);
+          if (v >= tradeMin && v > bestTrV) { bestTrV = v; bestTrM = m; }
+        }
+        if (bestTrM) {
+          return {
+            move: bestTrM,
+            ruleId: 'R3_TRADE',
+            formalReason: `Пункт 3 (Размен): ${board.san(bestTrM)} — разница ${((refCp - bestTrV) / 100).toFixed(2)} п. ≤ ${tauP} п.`,
+            trace: { activeRule: 'R3', inCheck: false, bestV2: refCp, chosenUci: C.moveUci(bestTrM), mode: spec.mode, tauCp: tau, tested: [{ tok: board.san(bestTrM), v2: bestTrV, delta: refCp - bestTrV, pass: true }] }
+          };
+        }
+      }
+
+      const allPawns = board.pieces(C.PAWN, C.WHITE).concat(board.pieces(C.PAWN, C.BLACK));
+      const dCnt = allPawns.filter((sq) => C.squareFile(sq) === 3).length;
+      const eCnt = allPawns.filter((sq) => C.squareFile(sq) === 4).length;
+      const centerClosed = dCnt >= 2 && eCnt >= 2;
+      const kingParked = mkFile >= 5 || mkFile <= 2 || !queensOn;
+      const cPawnHome = pieceEq(board.pieceAt(isBlack ? S.C7 : S.C2), C.PAWN, scol);
+      const leverSet = new Set(['c2c4', 'c3c4', 'b3b4', 'd3d4', 'e3e4', 'f2f4', 'g3g4']);
+      const planMin = (spec.mode === 'L2_UNIFIED_2PLY' && tau < 90000 && bestV2 < 80) ? (bestV2 - (tau + 35)) : minOk;
+      const tested = [];
+      for (let i = 0; i < spec.order.length; i++) {
+        const tok = spec.order[i];
+        const disp = this.tokenDisplay(tok, isBlack);
+        const mv = midTokenToMove(board, tok, isBlack);
+        if (!mv) continue;
+        const u = C.moveUci(mv);
+        if (playedTokens && (playedTokens.has(disp) || playedTokens.has(u))) continue;
+        if (mc.lever_rule === 'CLOSED_C_ELSE_B' && tok === 'e2c3' && cPawnHome) continue;
+        if (leverSet.has(tok) || (tok.length === 2 && (tok[0] === 'b' || tok[0] === 'c' || tok[0] === 'd' || tok[0] === 'e' || tok[0] === 'f' || tok[0] === 'g'))) {
+          if (mc.lever_rule === 'AFTER_OO' && !kingParked) continue;
+          if (mc.lever_rule === 'CLOSED_C_ELSE_B') {
+            if ((tok === 'f2f4' || tok === 'g3g4') && !kingParked) continue;
+            if (centerClosed && (tok === 'd3d4' || tok === 'e3e4' || tok[0] === 'd' || tok[0] === 'e')) continue;
+            if (!centerClosed && (tok === 'c2c4' || tok === 'c3c4' || tok[0] === 'c') && !kingParked) continue;
+          }
+        }
+        const v = spec.mode === 'L0_BLIND' ? 0 : evalV2Mid(board, mv, planMin, qdMid, pv);
+        const delta = spec.mode === 'L0_BLIND' ? 0 : (refCp - v);
+        const pass = spec.mode === 'L0_BLIND' || v >= planMin;
+        tested.push({ tok: disp, v2: v, delta, pass });
+        if (pass) {
+          return {
+            move: mv,
+            ruleId: 'R4_PLAN_' + (i + 1),
+            planToken: disp,
+            formalReason: `Пункт 4 (шаг ${i + 1}/${spec.order.length}: ${disp}) — разница ${(delta / 100).toFixed(2)} п.`,
+            trace: { activeRule: 'R4', inCheck: false, bestV2: refCp, chosenUci: u, mode: spec.mode, tauCp: tau, tested }
+          };
+        }
+      }
+
+      const endRule = mc.end_rule || 'IMPROVE_PIECE';
+      if (endRule !== 'NONE') {
+        const oppPawnCtrl = new Set();
+        for (const psq of board.pieces(C.PAWN, !scol)) {
+          for (const tsq of board.attacks(psq)) oppPawnCtrl.add(tsq);
+        }
+        const impCands = [];
+        for (const m of legal) {
+          if (board.isCapture(m)) continue;
+          const u = C.moveUci(m);
+          const p = board.pieceAt(m.from);
+          if (!p) continue;
+          const frRr = relRank(m.from, isBlack);
+          const toRr = relRank(m.to, isBlack);
+          const tf = C.squareFile(m.to);
+          if (p.type === C.ROOK && frRr === 1 && toRr === 1 && tf >= 2 && tf <= 4 && (!playedTokens || !playedTokens.has(u))) {
+            const hasP = board.pieces(C.PAWN, scol).some((sq) => C.squareFile(sq) === tf);
+            impCands.push([hasP ? 55 : 80, m, 'R4_RULE_IMP']);
+          } else if ((p.type === C.KNIGHT || p.type === C.BISHOP) && frRr <= 2 && toRr >= 3 && toRr <= 5 && tf >= 2 && tf <= 5 && !oppPawnCtrl.has(m.to)) {
+            impCands.push([50 + toRr * 4, m, 'R4_RULE_IMP']);
+          } else if (endRule === 'ROOK_OR_CLAMP' && p.type === C.PAWN && tf <= 2 && (toRr === 4 || toRr === 5) && !oppPawnCtrl.has(m.to)) {
+            if (mc.lever_rule !== 'AFTER_OO' || kingParked) impCands.push([42, m, 'R4_RULE_CLAMP']);
+          }
+        }
+        impCands.sort((a, b) => b[0] - a[0]);
+        for (const [, mvI, rTag] of impCands.slice(0, 4)) {
+          const v = spec.mode === 'L0_BLIND' ? 0 : evalV2Mid(board, mvI, planMin, qdMid, pv);
+          if (spec.mode === 'L0_BLIND' || v >= planMin) {
+            return {
+              move: mvI,
+              ruleId: rTag,
+              planToken: C.moveUci(mvI),
+              formalReason: `Пункт 4 (доигровка плана ${endRule}): ${board.san(mvI)}`,
+              trace: { activeRule: 'R4', inCheck: false, bestV2: refCp, chosenUci: C.moveUci(mvI), mode: spec.mode, tauCp: tau, tested }
+            };
+          }
+        }
+      }
+
+      if (bestM === null) {
+        const sorted = legal.slice().sort((a, b) => tiePrio(b) - tiePrio(a));
+        bestV2 = -30000;
+        bestM = sorted[0];
+        for (const m of sorted) {
+          const v = evalV2Mid(board, m, bestV2 <= -29000 ? -30000 : (bestV2 + 1), qdMid, pv);
+          if (v > bestV2 || bestV2 <= -29000) candScores.set(C.moveUci(m), v);
+          if (v > bestV2) { bestV2 = v; bestM = m; }
+        }
+      }
+      let chosenM = bestM;
+      if (mc.boa_tie) {
+        let bestScore = -99999;
+        const pool = [bestM].concat(legal.slice().sort((a, b) => tiePrio(b) - tiePrio(a)).slice(0, 4));
+        for (const m of pool) {
+          const v = candScores.get(C.moveUci(m));
+          if (v !== undefined && v >= bestV2 - 15) {
+            const tmp = board.copyFast();
+            tmp.pushFast(m);
+            const met = computeBoaMetrics(tmp, scol, isBlack);
+            const sc = v * 10 - met.opp_safe_mob * 3 + tiePrio(m);
+            if (sc > bestScore) { bestScore = sc; chosenM = m; }
+          }
+        }
+      }
+      return {
+        move: chosenM,
+        ruleId: 'R5_FALLBACK',
+        formalReason: `Пункт 5 (Резерв): ${board.san(chosenM)} — исход ${fmtP(bestV2)} п.`,
+        trace: { activeRule: 'R5', inCheck: false, bestV2, chosenUci: C.moveUci(chosenM), mode: spec.mode, tauCp: tau, tested }
+      };
+    }
+  };
+
   function classifyBoaRule(board, move, sideColor, isBlack, urgencyGap) {
     const oppColor = !sideColor;
     const p = board.pieceAt(move.from);
@@ -707,6 +1718,7 @@
     sqInMinus,
     computeBoaMetrics,
     HippoOpeningRef,
+    PureFormalOpening,
     classifyBoaRule,
     runKMeans
   };

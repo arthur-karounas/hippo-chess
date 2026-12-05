@@ -129,6 +129,19 @@
       return b;
     }
 
+    copyFast() {
+      const b = new Board(null);
+      b.cells.set(this.cells);
+      b.turn = this.turn;
+      b.castling = this.castling;
+      b.epSquare = this.epSquare;
+      b.halfmove = this.halfmove;
+      b.fullmove = this.fullmove;
+      b.repCounts = null;
+      b._legalCache = null;
+      return b;
+    }
+
     pieceAt(sq) {
       const v = this.cells[sq];
       return v === 0 ? null : PIECE_OBJ[v];
@@ -192,8 +205,8 @@
         if (nf >= 0 && nf < 8) {
           const from = pawnRank * 8 + nf;
           if (this.cells[from] === myPawn) {
-            const tmp = this.copy();
-            tmp.push({ from, to: this.epSquare, promotion: null });
+            const tmp = this.copyFast();
+            tmp.pushFast({ from, to: this.epSquare, promotion: null });
             const k = tmp.king(this.turn);
             if (k === -1 || !tmp.isAttackedBy(!this.turn, k)) return true;
           }
@@ -429,12 +442,16 @@
     }
 
     givesCheck(move) {
-      const tmp = this.copy();
-      tmp.push(move);
+      const tmp = this.copyFast();
+      tmp.pushFast(move);
       return tmp.isCheck();
     }
 
-    push(move) {
+    pushFast(move) {
+      this.push(move, true);
+    }
+
+    push(move, skipRep = false) {
       const from = move.from;
       const to = move.to;
       const piece = this.cells[from];
@@ -475,7 +492,7 @@
       if (color === BLACK) this.fullmove += 1;
       this.turn = !this.turn;
       this._legalCache = null;
-      this._recordRep();
+      if (!skipRep) this._recordRep();
     }
 
     legalMoves() {
@@ -576,12 +593,88 @@
       const legal = [];
       for (let i = 0; i < pseudo.length; i++) {
         const m = pseudo[i];
-        const tmp = this.copy();
-        tmp.push(m);
+        const tmp = this.copyFast();
+        tmp.pushFast(m);
         const k = tmp.king(color);
         if (k === -1 || !tmp.isAttackedBy(opp, k)) legal.push(m);
       }
       this._legalCache = legal;
+      return legal;
+    }
+
+    legalCapturesFast() {
+      const pseudo = [];
+      const color = this.turn;
+      const opp = !color;
+      for (let sq = 0; sq < 64; sq++) {
+        const v = this.cells[sq];
+        if (v === 0 || (v > 0) !== color) continue;
+        const pt = Math.abs(v);
+        const f = sq & 7;
+        const r = sq >> 3;
+        if (pt === PAWN) {
+          const dir = color ? 1 : -1;
+          const promoRank = color ? 7 : 0;
+          const nr = r + dir;
+          if (nr >= 0 && nr < 8) {
+            if (nr === promoRank) {
+              const one = nr * 8 + f;
+              if (this.cells[one] === 0) {
+                for (const pr of [QUEEN, ROOK, BISHOP, KNIGHT]) pseudo.push({ from: sq, to: one, promotion: pr });
+              }
+            }
+            for (const df of [-1, 1]) {
+              const nf = f + df;
+              if (nf >= 0 && nf < 8) {
+                const to = nr * 8 + nf;
+                const occ = this.cells[to];
+                if (occ !== 0 && (occ > 0) !== color) {
+                  if (nr === promoRank) {
+                    for (const pr of [QUEEN, ROOK, BISHOP, KNIGHT]) pseudo.push({ from: sq, to, promotion: pr });
+                  } else {
+                    pseudo.push({ from: sq, to, promotion: null });
+                  }
+                } else if (to === this.epSquare && occ === 0) {
+                  pseudo.push({ from: sq, to, promotion: null });
+                }
+              }
+            }
+          }
+        } else if (pt === KNIGHT || pt === KING) {
+          const dirs = pt === KNIGHT ? KNIGHT_DIRS : KING_DIRS;
+          for (let i = 0; i < dirs.length; i++) {
+            const nf = f + dirs[i][0], nr = r + dirs[i][1];
+            if (nf >= 0 && nf < 8 && nr >= 0 && nr < 8) {
+              const to = nr * 8 + nf;
+              const occ = this.cells[to];
+              if (occ !== 0 && (occ > 0) !== color) pseudo.push({ from: sq, to, promotion: null });
+            }
+          }
+        } else {
+          const dirs = pt === BISHOP ? DIAG_DIRS : (pt === ROOK ? ORTHO_DIRS : KING_DIRS);
+          for (let i = 0; i < dirs.length; i++) {
+            const df = dirs[i][0], dr = dirs[i][1];
+            let nf = f + df, nr = r + dr;
+            while (nf >= 0 && nf < 8 && nr >= 0 && nr < 8) {
+              const to = nr * 8 + nf;
+              const occ = this.cells[to];
+              if (occ !== 0) {
+                if ((occ > 0) !== color) pseudo.push({ from: sq, to, promotion: null });
+                break;
+              }
+              nf += df; nr += dr;
+            }
+          }
+        }
+      }
+      const legal = [];
+      for (let i = 0; i < pseudo.length; i++) {
+        const m = pseudo[i];
+        const tmp = this.copyFast();
+        tmp.pushFast(m);
+        const k = tmp.king(color);
+        if (k === -1 || !tmp.isAttackedBy(opp, k)) legal.push(m);
+      }
       return legal;
     }
 
@@ -657,8 +750,8 @@
         s = PIECE_CHAR[pt] + dis + (isCap ? 'x' : '') + squareName(move.to);
       }
 
-      const tmp = this.copy();
-      tmp.push(move);
+      const tmp = this.copyFast();
+      tmp.pushFast(move);
       if (tmp.isCheck()) {
         s += tmp.legalMoves().length === 0 ? '#' : '+';
       }

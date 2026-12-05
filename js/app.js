@@ -16,8 +16,6 @@
     k: "<g fill='#222' stroke='#111' stroke-width='1.5' stroke-linejoin='round'><path d='M22.5 11.63V6M20 8h5'/><path d='M22.5 25s4.5-7.5 3-10.5c0 0-1-2.5-3-2.5s-3 2.5-3 2.5c-1.5 3 3 10.5 3 10.5'/><path d='M11.5 37c5.5 3.5 15.5 3.5 21 0v-7s9-4.5 6-10.5c-4-6.5-13.5-3.5-16 4V27v-3.5c-3.5-7.5-13-10.5-16-4-3 6 5 10 5 10V37z'/><path stroke='#fff' d='M11.5 30c5.5-3 15.5-3 21 0m-21 3.5c5.5-3 15.5-3 21 0m-21 3.5c5.5-3 15.5-3 21 0'/></g>"
   };
 
-  const ORD_BLACK = [['g6','g7g6'],['Bg7','f8g7'],['e6','e7e6'],['d6','d7d6'],['Nd7','b8d7'],['Ne7','g8e7'],['h6','h7h6'],['a6','a7a6'],['b6','b7b6'],['Bb7','c8b7']];
-  const ORD_WHITE = [['g3','g2g3'],['Bg2','f1g2'],['e3','e2e3'],['d3','d2d3'],['Nd2','b1d2'],['Ne2','g1e2'],['h3','h2h3'],['a3','a2a3'],['b3','b2b3'],['Bb2','c1b2']];
 
   const engine = new window.HippoEngine.StockfishEngine();
   const trainer = new window.HippoTrainer.UnifiedTrainer(engine);
@@ -138,31 +136,107 @@
     selEl.value = state.cat || 'ALL';
   }
 
+  function renderStrats() {
+    const row = el('strat-row');
+    const selEl = el('strat-sel');
+    if (!state || !row || !selEl) return;
+    const show = Array.isArray(state.strategy_presets) && state.strategy_presets.length > 0;
+    row.classList.toggle('hidden', !show);
+    if (!show) return;
+    const sig = state.strategy_presets.map((p) => p.id + ':' + p.label).join('|');
+    if (selEl.dataset.sig !== sig) {
+      selEl.innerHTML = '';
+      for (const p of state.strategy_presets) {
+        const opt = document.createElement('option');
+        opt.value = p.id;
+        opt.textContent = p.label;
+        selEl.appendChild(opt);
+      }
+      selEl.dataset.sig = sig;
+    }
+    selEl.value = state.active_strategy_id || state.strategy_presets[0].id;
+  }
+
   function renderCompass() {
     if (!state) return;
     const isOpen = state.stage === 'opening';
-    el('opening-compass').classList.toggle('hidden', !isOpen);
-    el('mid-compass').classList.toggle('hidden', isOpen);
+    const isFormalMid = !isOpen && state.formal_spec && state.formal_spec.mode !== 'BOA_SF';
+    const useFormalView = isOpen || isFormalMid;
+    el('opening-compass').classList.toggle('hidden', !useFormalView);
+    el('mid-compass').classList.toggle('hidden', useFormalView);
 
     const r = state.algo_rule || '';
     const prefChar = r ? r[0] : '';
 
-    if (isOpen) {
-      const ord = state.side === 'black' ? ORD_BLACK : ORD_WHITE;
+    if (useFormalView) {
+      const ord = state.order_tokens || [];
       const played = new Set(state.played_ucis || []);
-      const stepMatch = r.startsWith('5_STEP_') ? parseInt(r.split('_')[2], 10) : 0;
-      el('open-algo-ord').innerHTML = 'Порядок: ' + ord.map((p, idx) => {
-        const cls = played.has(p[1]) ? 'done' : (stepMatch === idx + 1 ? 'cur' : '');
-        return `<span class='step-tok ${cls}'>${p[0]}</span>`;
-      }).join(' → ');
+      const stepMatch = (r.startsWith('R2_ORDER_') || r.startsWith('R4_PLAN_')) ? parseInt(r.split('_')[2], 10) : 0;
+      const specLines = state.formal_spec_lines || [];
+      const specBox = el('open-algo-spec');
+      specBox.innerHTML = '';
+      for (const ln of specLines) {
+        const d = document.createElement('div');
+        d.className = 'spec-line';
+        d.textContent = ln;
+        specBox.appendChild(d);
+      }
 
-      const r0 = el('or-0');
-      r0.style.display = (prefChar === '0' && !state.done) ? 'block' : 'none';
-      r0.classList.toggle('on', prefChar === '0' && !state.done);
-      ['1', '2', '3', '4', '5'].forEach((n) => {
-        el('or-' + n).classList.toggle('on', prefChar === n && !state.done);
-      });
-      el('mode-btn').textContent = state.strict ? 'Режим: Узор' : 'Режим: Свободно';
+      const chunkBounds = ord.length === 10 ? [[0, 2], [2, 5], [5, 8], [8, 10]] : [[0, ord.length]];
+      const ordHtml = chunkBounds.map(([a, b]) => {
+        const slice = ord.slice(a, b);
+        const toks = slice.map((p, k) => {
+          const idx = a + k;
+          const cls = played.has(p[1]) ? 'done' : (stepMatch === idx + 1 ? 'cur' : '');
+          return `<span class='step-tok ${cls}'>${idx + 1}.${p[0]}</span>`;
+        }).join(' → ');
+        return `<span class='ord-chunk'>[${a + 1}–${b}] ${toks}</span>`;
+      }).join('<span class="ord-sep"> | </span>');
+      el('open-algo-ord').innerHTML = '<b>Порядок (4 блока):</b> ' + ordHtml;
+
+      const activeId = r.slice(0, 2);
+      const rules = state.formal_rules || [];
+      const rulesBox = el('open-algo-rules');
+      rulesBox.innerHTML = '';
+      for (const rule of rules) {
+        const isOn = !state.done && activeId === rule.id;
+        const row = document.createElement('div');
+        row.className = 'rule-row' + (isOn ? ' on' : '');
+        const ttl = document.createElement('div');
+        ttl.className = 'rule-title';
+        ttl.textContent = rule.title || rule.id;
+        const body = document.createElement('div');
+        body.className = 'rule-body';
+        body.textContent = rule.expr;
+        row.appendChild(ttl);
+        row.appendChild(body);
+        rulesBox.appendChild(row);
+      }
+
+      const tr = state.formal_trace;
+      const trEl = el('open-algo-trace');
+      if (tr && !state.done) {
+        const fmtP = (cp) => (cp > 0 ? '+' : '') + (cp / 100).toFixed(2) + ' п.';
+        const parts = [];
+        if (tr.inCheck) {
+          parts.push(`На доске ШАХ: лучший исход ${fmtP(tr.bestV2)}`);
+        } else if (tr.bestV2 !== undefined) {
+          const refLabel = tr.mode === 'L1_SELF_INVARIANT' ? 'Текущий материал' : 'Лучший тактический исход';
+          parts.push(`${refLabel}: ${fmtP(tr.bestV2)}`);
+        }
+        if (Array.isArray(tr.tested) && tr.tested.length > 0) {
+          const diffName = tr.mode === 'L1_SELF_INVARIANT' ? 'потеря' : 'разница';
+          const items = tr.tested.map((t) => `${t.tok} (исход ${fmtP(t.v2)}, ${diffName} ${(t.delta / 100).toFixed(2)} ${t.pass ? '✓' : '✗'})`);
+          parts.push('Проверено: ' + items.join(', '));
+        }
+        if (tr.chosenUci) parts.push(`Выбран ход: ${tr.chosenUci}`);
+        trEl.textContent = parts.join(' | ');
+        trEl.classList.remove('hidden');
+      } else {
+        trEl.textContent = '';
+        trEl.classList.add('hidden');
+      }
+      el('mode-btn').textContent = state.strict ? 'Режим: Формула' : 'Режим: Свободно';
     } else {
       const isB = state.side === 'black';
       el('mid-algo-ord').innerHTML = isB
@@ -244,6 +318,7 @@
     el('btn-hint').disabled = !!state.done;
     el('btn-to-mid').classList.toggle('hidden', !state.can_continue_to_mid);
 
+    renderStrats();
     renderCats();
     renderCompass();
   }
@@ -463,6 +538,21 @@
       });
     });
 
+    el('strat-sel').addEventListener('change', async (e) => {
+      if (busy) return;
+      setBusy(true);
+      sel = null;
+      arrowFrom = null;
+      lastTap = null;
+      redArr = null;
+      greenArr = null;
+      userArrows = [];
+      state = await trainer.setStrategy(e.target.value);
+      setBusy(false);
+      setStatus(state.status, '');
+      render();
+    });
+
     el('cat-sel').addEventListener('change', (e) => {
       if (!busy) newGame('reset', e.target.value);
     });
@@ -521,7 +611,17 @@
 
   async function boot() {
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
+      const hadCtrl = Boolean(navigator.serviceWorker.controller);
+      let reloading = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (hadCtrl && !reloading) {
+          reloading = true;
+          window.location.reload();
+        }
+      });
+      navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
+        .then((reg) => { reg.update().catch(() => {}); })
+        .catch(() => {});
     }
     setupEvents();
     setBusy(true);

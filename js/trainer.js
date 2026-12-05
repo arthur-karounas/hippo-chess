@@ -368,10 +368,13 @@
     async _resolveOpenExpected() {
       const scol = this._sideColor();
       const fen = this.board.fen();
-      const key = fen + '|' + this.side + '|' + Array.from(this.playedUcis).sort().join(',');
+      const spec = R.PureFormalOpening.getSpec();
+      const key = spec.id + '|' + spec.mode + '|' + spec.tauCp + '|' + spec.order.join(',') + '|' + fen + '|' + this.side + '|' + Array.from(this.playedUcis).sort().join(',');
       if (this.openCache.has(key)) return this.openCache.get(key);
 
-      const [algoM, algoRid] = R.HippoOpeningRef.chooseMove(this.board, this.side, this.playedUcis);
+      const dec = R.PureFormalOpening.decide(this.board, this.side, this.playedUcis);
+      const algoM = dec.move;
+      const algoRid = dec.ruleId;
       const algoUci = C.moveUci(algoM);
       const legal = this.board.legalMoves();
       const lmap = new Map(legal.map((m) => [C.moveUci(m), m]));
@@ -388,12 +391,17 @@
         algoCp = E.evalCp(algoRes.infos[0], this.board.turn, scol);
       }
 
-      let out;
-      if (algoCp < -1.10 && (bestCp - algoCp >= 1.01)) {
-        out = { expM: bestM, expRid: '0_TACTIC', algoM, algoRid, algoCp, bestM, bestCp };
-      } else {
-        out = { expM: algoM, expRid: algoRid, algoM, algoRid, algoCp, bestM, bestCp };
-      }
+      const out = {
+        expM: algoM,
+        expRid: algoRid,
+        formalReason: dec.formalReason,
+        trace: dec.trace,
+        algoM,
+        algoRid,
+        algoCp,
+        bestM,
+        bestCp
+      };
       this.openCache.set(key, out);
       return out;
     }
@@ -402,8 +410,39 @@
       const scol = this._sideColor();
       const isBlack = this.side === 'black';
       const fen = this.board.fen();
-      const key = fen + '|' + this.side;
+      const mspec = R.PureFormalOpening.getSpec('middlegame');
+      const key = mspec.id + '|' + mspec.mode + '|' + mspec.tauCp + '|' + (mspec.order || []).join(',') + '|' + fen + '|' + this.side + '|' + Array.from(this.playedUcis).sort().join(',');
       if (this.midCache.has(key)) return this.midCache.get(key);
+
+      if (mspec.mode !== 'BOA_SF') {
+        const dec = R.PureFormalOpening.decideMid(this.board, this.side, this.playedUcis);
+        const boaM = dec.move;
+        const boaUci = C.moveUci(boaM);
+        const legal = this.board.legalMoves();
+        const lmap = new Map(legal.map((m) => [C.moveUci(m), m]));
+        const bestRes = await this.engine.analyse(fen, { depth: MID_CFG.JUDGE_DEPTH });
+        const bestInfo = bestRes.infos[0];
+        const bestUci = (bestInfo && bestInfo.pv[0]) || bestRes.bestmove || boaUci;
+        const bestM = lmap.get(bestUci) || boaM;
+        const bestCp = E.evalCp(bestInfo, this.board.turn, scol);
+        let boaCp = bestCp;
+        if (boaUci !== C.moveUci(bestM)) {
+          const bRes = await this.engine.analyse(fen, { depth: MID_CFG.JUDGE_DEPTH, searchmoves: [boaUci] });
+          boaCp = E.evalCp(bRes.infos[0], this.board.turn, scol);
+        }
+        const out = {
+          boaM,
+          boaCp,
+          bestM,
+          bestCp,
+          rule: dec.ruleId,
+          planToken: dec.planToken || null,
+          formalReason: dec.formalReason,
+          trace: dec.trace
+        };
+        this.midCache.set(key, out);
+        return out;
+      }
 
       const legal = this.board.legalMoves();
       const lmap = new Map(legal.map((m) => [C.moveUci(m), m]));
@@ -460,6 +499,7 @@
       const scol = this._sideColor();
       const legal = [];
       let algoRule = '';
+      let formalTrace = null;
       if (!this.done && !this.board.isGameOver(false)) {
         for (const m of this.board.legalMoves()) {
           legal.push({
@@ -471,14 +511,19 @@
         }
         if (this.board.turn === scol) {
           if (this.stage === 'opening') {
-            algoRule = (await this._resolveOpenExpected()).expRid;
+            const oexp = await this._resolveOpenExpected();
+            algoRule = oexp.expRid;
+            formalTrace = oexp.trace;
           } else {
-            algoRule = (await this._resolveMidExpected()).rule;
+            const mexp = await this._resolveMidExpected();
+            algoRule = mexp.rule;
+            formalTrace = mexp.trace || null;
           }
         }
       }
 
-      const clusters = this.stage === 'opening' ? this.openingClusters : this.midClusters;
+      const isOpen = this.stage === 'opening';
+      const clusters = isOpen ? this.openingClusters : this.midClusters;
       return Object.assign({
         stage: this.stage,
         fen: this.board.fen(),
@@ -493,12 +538,19 @@
         last_move: this.lastMove ? this.lastMove.slice() : null,
         legal,
         done: this.done,
-        can_continue_to_mid: this.stage === 'opening' && this.done && !this.board.isGameOver(true),
+        can_continue_to_mid: isOpen && this.done && !this.board.isGameOver(true),
         eval_10: this.eval10,
         cur_eval: this.curEval,
         opp_safe_mob: this.oppSafeMob,
         suffocation: this.suffocation,
         algo_rule: algoRule,
+        active_strategy_id: R.PureFormalOpening.getActiveId(this.stage),
+        strategy_presets: R.PureFormalOpening.getPresets(this.stage),
+        formal_spec: R.PureFormalOpening.getSpec(this.stage),
+        formal_spec_lines: isOpen ? R.PureFormalOpening.getSpecSummaryLines(this.side) : R.PureFormalOpening.getMidSpecSummaryLines(this.side),
+        formal_rules: isOpen ? R.PureFormalOpening.getFormalRules(this.side) : R.PureFormalOpening.getMidFormalRules(this.side),
+        order_tokens: isOpen ? R.PureFormalOpening.getOrderPairs(this.side) : R.PureFormalOpening.getMidOrderPairs(this.side),
+        formal_trace: formalTrace,
         played_ucis: Array.from(this.playedUcis),
         strict: this.strict,
         can_undo: this.undoStack.length > 0,
@@ -514,6 +566,14 @@
       this.cat = 'ALL';
       this.taskIdx = 0;
       return this.newGame(this.sidePref, 'ALL', 'reset');
+    }
+
+    async setStrategy(stratId) {
+      R.PureFormalOpening.setActiveId(stratId, this.stage);
+      this.openCache.clear();
+      this.midCache.clear();
+      this.undoStack = [];
+      return this.newGame(this.sidePref, this.cat, 'reset');
     }
 
     async continueToMiddlegame() {
@@ -630,7 +690,7 @@
       const lossVsAlgo = Number((expCp - userCp).toFixed(2));
       const lossVsBest = Number((exp.bestCp - userCp).toFixed(2));
       const isSound = (uci === expUci) || (lossVsAlgo <= OPEN_CFG.MAX_LOSS_VS_ALGO && lossVsBest <= OPEN_CFG.MAX_LOSS_VS_BEST);
-      const isPatternMatch = (uci === expUci) || ((exp.expRid.startsWith('5_FALLBACK') || exp.expRid === '0_TACTIC') && isSound);
+      const isPatternMatch = (uci === expUci) || (exp.expRid === 'R3_FALLBACK' && isSound);
       const isGood = this.strict ? isPatternMatch : isSound;
 
       if (!isGood) {
@@ -640,13 +700,13 @@
         const recM = exp.expM;
         const recSan = this.board.san(recM);
         const userSan = this.board.san(move);
-        const reason = R.OPENING_RULE_REASONS[exp.expRid] || 'следующий шаг порядка';
+        const reason = exp.formalReason || exp.expRid;
         const greenArrow = [C.squareName(recM.from), C.squareName(recM.to)];
 
         if (isSound && this.strict) {
           return this._buildPayload({
             ok: false,
-            status: `Ход ${userSan} допустим, но это не узор Бегемота. По алгоритму: ${recSan} (${reason}).`,
+            status: `Ход ${userSan} допустим по оценке, но формула требует ${recSan} [${reason}].`,
             red_arrow: null,
             green_arrow: greenArrow
           });
@@ -671,7 +731,7 @@
         const lossMax = Math.max(lossVsAlgo, lossVsBest).toFixed(2);
         return this._buildPayload({
           ok: false,
-          status: `Ошибка на ${userSan} (потеря ${lossMax} п.).${refTxt} Лучше ${recSan} (${reason}).`,
+          status: `Ошибка на ${userSan} (потеря ${lossMax} п.).${refTxt} По формуле: ${recSan} [${reason}].`,
           red_arrow: redArrow,
           green_arrow: greenArrow
         });
@@ -762,7 +822,7 @@
         const recM = exp.boaCp >= exp.bestCp - 0.50 ? exp.boaM : exp.bestM;
         const recSan = this.board.san(recM);
         const userSan = this.board.san(move);
-        const reason = R.MID_RULE_REASONS[exp.rule] || 'план Удава';
+        const reason = exp.formalReason || R.MID_RULE_REASONS[exp.rule] || 'план миттельшпиля';
 
         const tmp = this.board.copy();
         tmp.push(move);
@@ -801,6 +861,7 @@
 
       this.undoStack.push({
         fen: this.board.fen(),
+        playedUcis: Array.from(this.playedUcis),
         history: this.history.slice(),
         lastMove: this.lastMove ? this.lastMove.slice() : null,
         done: this.done,
@@ -812,6 +873,8 @@
       this.history.push(isBlack ? `${fm}...${sanU}` : `${fm}.${sanU}`);
       this.lastMove = [C.squareName(move.from), C.squareName(move.to)];
       this.board.push(move);
+      if (exp.planToken && uci === boaUci) this.playedUcis.add(exp.planToken);
+      this.playedUcis.add(sanU.replace(/[+#]/g, ''));
       this.curEval = userCp;
 
       const metAfter = R.computeBoaMetrics(this.board, scol, isBlack);
@@ -872,6 +935,7 @@
         return this._buildPayload({ ok: true, status: `Ход откачен. Твой ход (${this.userMoves + 1}/${OPEN_CFG.TARGET_MOVES})` });
       }
 
+      if (snap.playedUcis) this.playedUcis = new Set(snap.playedUcis);
       await this._updateMidMetrics();
       return this._buildPayload({ ok: true, status: `Ход откачен. Твой ход (${this.board.fullmove}/${MID_CFG.TARGET_END_MOVE})` });
     }
@@ -883,18 +947,17 @@
       if (this.stage === 'opening') {
         const exp = await this._resolveOpenExpected();
         const m = exp.expM;
-        const reason = R.OPENING_RULE_REASONS[exp.expRid] || 'порядок развития';
         return {
           green_arrow: [C.squareName(m.from), C.squareName(m.to)],
-          status: `Подсказка: ${this.board.san(m)} (${reason}).`
+          status: `Подсказка: ${this.board.san(m)} [${exp.formalReason}].`
         };
       }
       const exp = await this._resolveMidExpected();
       const m = exp.boaM;
-      const reason = R.MID_RULE_REASONS[exp.rule] || 'план Удава';
+      const reason = exp.formalReason || R.MID_RULE_REASONS[exp.rule] || 'план Удава';
       return {
         green_arrow: [C.squareName(m.from), C.squareName(m.to)],
-        status: `Подсказка: ${this.board.san(m)} (${reason}).`
+        status: `Подсказка: ${this.board.san(m)} [${reason}].`
       };
     }
 
