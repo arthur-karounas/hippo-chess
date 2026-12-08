@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#2e6f40">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Бегемот">
+  <title>Hippo</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="stylesheet" href="./css/app.css?v=15">
+</head>
+<body>
+  <div class="app">
+    <header class="top-bar">
+      <div class="stats-row">
+        <span id="stats">Подготовка движка...</span>
+      </div>
+    </header>
+
+    <section class="card controls-card top-controls" aria-label="Настройки тренировки">
+      <div class="controls-toggle-row">
+        <button id="btn-settings" class="btn settings-toggle" type="button" aria-expanded="false" aria-controls="controls-body">
+          <span id="settings-summary">Настройки</span>
+          <span class="settings-chev" aria-hidden="true">▾</span>
+        </button>
+      </div>
+      <div class="controls-body collapsed" id="controls-body">
+        <div class="filter-row pref-row">
+          <select id="pref-sel" aria-label="Цвет фигур">
+            <option value="random">Цвет: Случайно</option>
+            <option value="black">Цвет: Чёрные</option>
+            <option value="white">Цвет: Белые</option>
+          </select>
+        </div>
+        <div class="filter-row hidden" id="strat-row">
+          <select id="strat-sel" aria-label="Дебютная стратегия"></select>
+        </div>
+        <div class="filter-row">
+          <select id="cat-sel" aria-label="Категория и режим игры"></select>
+        </div>
+        <div class="filter-row elo-row">
+          <select id="elo-sel" aria-label="Сила соперника">
+            <option value="random">Соперник: Случайный (1400–2000)</option>
+            <option value="1400">Соперник: 1400 ELO</option>
+            <option value="1600">Соперник: 1600 ELO</option>
+            <option value="1800">Соперник: 1800 ELO</option>
+            <option value="2000">Соперник: 2000 ELO</option>
+            <option value="full">Соперник: Максимум (Stockfish)</option>
+          </select>
+        </div>
+        <div class="mode-row">
+          <button id="mode-btn" class="btn active" type="button">Режим: Формула</button>
+          <button id="sound-btn" class="btn active" type="button">Звук: Вкл</button>
+        </div>
+      </div>
+    </section>
+
+    <main class="workspace">
+      <section class="board-column">
+        <div class="board-wrap">
+          <div class="eval-row" id="eval-row" aria-label="Оценка позиции">
+            <div class="eval-bar">
+              <div class="eval-fill" id="eval-fill"></div>
+              <div class="eval-mid"></div>
+            </div>
+            <div class="eval-val" id="eval-val">0.00</div>
+          </div>
+          <div class="board-box" id="board-box">
+            <div class="grid" id="grid"></div>
+            <svg class="arrows" id="arrows" viewBox="0 0 480 480"></svg>
+            <div class="drag-layer" id="drag-layer"></div>
+            <div class="promo-overlay hidden" id="promo-overlay" role="dialog" aria-label="Выбор фигуры превращения"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel-column">
+        <div class="card status-card">
+          <div class="status" id="status">Инициализация Stockfish...</div>
+          <div class="actions-row">
+            <button id="btn-undo" class="btn" type="button" disabled>Назад</button>
+            <button id="btn-hint" class="btn" type="button" disabled>Подсказка</button>
+            <button id="btn-next" class="btn" type="button">Следующая</button>
+          </div>
+          <div class="sub-actions-row">
+            <button id="btn-replay" class="btn" type="button">Сначала</button>
+            <button id="btn-play-on" class="btn primary hidden" type="button">
+              Доиграть против Stockfish →
+            </button>
+          </div>
+          <button id="btn-force-move" class="btn warn full-width hidden" type="button">
+            Сыграть мой ход
+          </button>
+        </div>
+
+        <div class="card summary-card hidden" id="summary-box">
+          <div class="grade-grid">
+            <div class="gcard g-best"><div class="gval" id="g-best">0</div><div class="glbl">Лучшие</div></div>
+            <div class="gcard g-good"><div class="gval" id="g-good">0</div><div class="glbl">Хорошие</div></div>
+            <div class="gcard g-inacc"><div class="gval" id="g-inacc">0</div><div class="glbl">Неточн.</div></div>
+            <div class="gcard g-mistake"><div class="gval" id="g-mistake">0</div><div class="glbl">Ошибки</div></div>
+            <div class="gcard g-blunder"><div class="gval" id="g-blunder">0</div><div class="glbl">Зевки</div></div>
+            <div class="gcard g-acc"><div class="gval" id="g-acc">100%</div><div class="glbl">Точность</div></div>
+          </div>
+        </div>
+
+        <div class="card moves-card hidden" id="moves-card">
+          <div class="moves" id="moves"></div>
+        </div>
+
+        <details class="card algo-card" id="algo-details">
+          <summary class="algo-summary">Алгоритм стратегии</summary>
+          <div id="opening-compass" class="algo-body">
+            <div class="algo-spec" id="open-algo-spec"></div>
+            <div class="algo-ord" id="open-algo-ord"></div>
+            <div id="open-algo-rules"></div>
+            <div class="algo-trace hidden" id="open-algo-trace"></div>
+          </div>
+        </details>
+      </section>
+    </main>
+  </div>
+
+  <script src="./data/formal_opening.js?v=9"></script>
+  <script src="./data/clusters_data.js?v=8"></script>
+  <script defer src="./js/chess_core.js?v=8"></script>
+  <script defer src="./js/hippo_rules.js?v=8"></script>
+  <script defer src="./js/engine.js?v=8"></script>
+  <script defer src="./js/trainer.js?v=14"></script>
+  <script defer src="./js/app.js?v=24"></script>
+</body>
+</html>
