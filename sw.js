@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hippo-pwa-v32';
+const CACHE_NAME = 'hippo-pwa-v33';
 const CORE_ASSETS = [
   './',
   './index.html',

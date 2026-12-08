@@ -395,6 +395,49 @@ svg.arrows {
   gap: 6px;
 }
 
+.strat-bar {
+  width: min(100%, 480px);
+  margin: 0 auto 8px auto;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.strat-bar-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.strat-lbl {
+  font-size: 0.80rem;
+  font-weight: 700;
+  color: #2e6f40;
+  white-space: nowrap;
+}
+
+.strat-bar select {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 1px solid #b9c9bc;
+  border-radius: 6px;
+  background: #f6faf7;
+  color: #1f2937;
+  font-size: 0.83rem;
+  font-weight: 600;
+}
+
+.strat-meta {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.74rem;
+  line-height: 1.38;
+  color: #4b5563;
+  word-break: break-word;
+}
+
 .top-controls {
   width: min(100%, 480px);
   margin: 0 auto 8px auto;
@@ -686,6 +729,13 @@ details[open] .algo-summary::after {
     flex-direction: row;
     justify-content: space-between;
     align-items: center;
+  }
+
+  .strat-bar {
+    width: 100%;
+    max-width: none;
+    margin: 0 0 10px 0;
+    padding: 9px 11px;
   }
 
   .top-controls {

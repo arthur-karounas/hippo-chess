@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
   <link rel="icon" type="image/svg+xml" href="./icon.svg">
-  <link rel="stylesheet" href="./css/app.css?v=15">
+  <link rel="stylesheet" href="./css/app.css?v=16">
 </head>
 <body>
   <div class="app">
@@ -20,6 +20,14 @@
         <span id="stats">Подготовка движка...</span>
       </div>
     </header>
+
+    <section class="card strat-bar" id="strat-row" aria-label="Выбор дебютной стратегии">
+      <div class="strat-bar-head">
+        <label class="strat-lbl" for="strat-sel">Стратегия</label>
+        <select id="strat-sel" aria-label="Дебютная стратегия"></select>
+      </div>
+      <div class="strat-meta" id="strat-meta">Загрузка стратегий...</div>
+    </section>
 
     <section class="card controls-card top-controls" aria-label="Настройки тренировки">
       <div class="controls-toggle-row">
@@ -35,9 +43,6 @@
             <option value="black">Цвет: Чёрные</option>
             <option value="white">Цвет: Белые</option>
           </select>
-        </div>
-        <div class="filter-row hidden" id="strat-row">
-          <select id="strat-sel" aria-label="Дебютная стратегия"></select>
         </div>
         <div class="filter-row">
           <select id="cat-sel" aria-label="Категория и режим игры"></select>
@@ -125,12 +130,12 @@
     </main>
   </div>
 
-  <script src="./data/formal_opening.js?v=9"></script>
+  <script src="./data/formal_opening.js?v=10"></script>
   <script src="./data/clusters_data.js?v=8"></script>
   <script defer src="./js/chess_core.js?v=8"></script>
-  <script defer src="./js/hippo_rules.js?v=8"></script>
+  <script defer src="./js/hippo_rules.js?v=9"></script>
   <script defer src="./js/engine.js?v=8"></script>
-  <script defer src="./js/trainer.js?v=14"></script>
-  <script defer src="./js/app.js?v=24"></script>
+  <script defer src="./js/trainer.js?v=15"></script>
+  <script defer src="./js/app.js?v=25"></script>
 </body>
 </html>

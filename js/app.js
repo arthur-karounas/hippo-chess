@@ -111,6 +111,8 @@
 
   function setBusy(v) {
     busy = v;
+    const sEl = el('strat-sel');
+    if (sEl) sEl.disabled = v;
   }
 
   function setStatus(txt, cls) {
@@ -282,6 +284,7 @@
   function renderStrats() {
     const row = el('strat-row');
     const selEl = el('strat-sel');
+    const metaEl = el('strat-meta');
     if (!state || !row || !selEl) return;
     const show = Array.isArray(state.strategy_presets) && state.strategy_presets.length > 0;
     row.classList.toggle('hidden', !show);
@@ -292,12 +295,27 @@
       for (const p of state.strategy_presets) {
         const opt = document.createElement('option');
         opt.value = p.id;
-        opt.textContent = p.label;
+        const shortName = String(p.label || p.id).split('|')[0].trim();
+        const ordPrev = Array.isArray(p.order) && p.order.length ? p.order.slice(0, 6).join(' ') : '';
+        const rCnt = p.rules ? Object.values(p.rules).filter(Boolean).length : 0;
+        const tauTxt = p.tauCp >= 90000 ? 'L0' : `${(p.mode || 'L2').slice(0, 2)} τ=${(p.tauCp / 100).toFixed(2)}` + (typeof p.tauLossCp === 'number' ? `/L${(p.tauLossCp / 100).toFixed(2)}` : '');
+        const rTxt = rCnt ? `, ${rCnt}R` : '';
+        opt.textContent = ordPrev ? `${shortName} — ${ordPrev}… (${tauTxt}${rTxt})` : p.label;
         selEl.appendChild(opt);
       }
       selEl.dataset.sig = sig;
     }
     selEl.value = state.active_strategy_id || state.strategy_presets[0].id;
+    if (metaEl) {
+      const spec = state.formal_spec || {};
+      const ordPairs = state.order_tokens || [];
+      const ordLine = ordPairs.map((p) => p[0]).join(' → ');
+      const ruleLabels = { recap: 'отыгрыш', lock_g: 'замок h/g', oo_open: '0-0', punish: 'сруб фигуры', trade_inv: 'размен 4-го ряда', anti_push: 'анти-e5/d5', f_guard: 'защита f7/f2' };
+      const activeRules = Object.keys(ruleLabels).filter((k) => spec.rules && spec.rules[k]).map((k) => ruleLabels[k]);
+      const rulesStr = activeRules.length ? ` • Правила: ${activeRules.join(', ')}` : ' • Без доп. правил';
+      const sideLbl = state.side === 'black' ? 'Чёрными' : 'Белыми';
+      metaEl.textContent = ordLine ? `${sideLbl}: ${ordLine}${rulesStr}` : '';
+    }
   }
 
   function renderMoves() {
@@ -1069,6 +1087,7 @@
     el('strat-sel').addEventListener('change', async (e) => {
       if (busy) return;
       setBusy(true);
+      setStatus('Переключение стратегии...');
       const prevSnap = state ? captureBoardSnapshot(state.fen, state.side) : null;
       const morphMs = prevSnap ? 395 : 0;
       sel = null;
